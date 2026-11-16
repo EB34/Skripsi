@@ -17,7 +17,7 @@ use RuntimeException;
 
 class PembelianController extends Controller
 {
-    public function index(Request $request)
+        public function index(Request $request)
     {
         $isOwner = $request->user()->isOwner();
 
@@ -33,6 +33,7 @@ class PembelianController extends Controller
         $supplier = collect();
         $barang   = collect();
         $custom   = collect();
+        $prefill  = [];
 
         if ($isOwner) {
             $supplier = Supplier::with('kontak')->orderBy('nama_perusahaan')->get();
@@ -48,9 +49,23 @@ class PembelianController extends Controller
                 ->whereDoesntHave('pembelianAktif')
                 ->orderBy('id')
                 ->get();
+
+            // Tombol "Buat PO" di dashboard: ?kurang=<id baris nota>. Barang dan jumlah diambil dari baris itu.
+            if ($request->filled('kurang')) {
+                $baris = DetailPenjualan::where('jumlah_kurang', '>', 0)
+                    ->whereNull('sudah_dipesan_pada')
+                    ->find($request->input('kurang'));
+
+                if ($baris && $barang->contains('id', $baris->barang_id)) {
+                    $prefill = [[
+                        'barang_id' => $baris->barang_id,
+                        'jumlah'    => (int) $baris->jumlah_kurang,
+                    ]];
+                }
+            }
         }
 
-        return view('pembelian.index', compact('pembelian', 'supplier', 'barang', 'custom', 'isOwner'));
+        return view('pembelian.index', compact('pembelian', 'supplier', 'barang', 'custom', 'isOwner', 'prefill'));
     }
 
     public function store(Request $request)
@@ -168,7 +183,8 @@ class PembelianController extends Controller
 
     /**
      * Verifikasi penerimaan fisik (popup checklist).
-     * Barang stok: stok masuk, cacat otomatis diretur.
+     * Barang stok: stok masuk, cacat otomatis diretur. Setelah masuk, barang dipakai dulu untuk
+     * memenuhi nota yang tadinya terjual saat stok kurang (HPP nota itu diisi di sini).
      * Lensa custom: tidak masuk stok. HPP baris nota diisi dari harga beli PO untuk unit yang bagus.
      * Kalau lensa custom cacat, retur ke supplier dibuat otomatis dan HPP nota tidak diisi.
      */
@@ -259,6 +275,9 @@ class PembelianController extends Controller
 
                         if ($bagus > 0) {
                             $stok->barangMasuk($d->barang_id, $bagus, 'pembelian', $p->id);
+
+                            // Nota yang tadinya terjual saat stok kurang dipenuhi lebih dulu dari barang yang baru masuk
+                            $this->penuhiKekurangan($stok, (int) $d->barang_id);
                         }
                     }
 
@@ -310,5 +329,45 @@ class PembelianController extends Controller
 
         return redirect()->route('pembelian.index')
             ->with('success', "Penerimaan {$pembelian->nomor_po} berhasil diverifikasi dan stok sudah diperbarui.");
+    }
+
+    /**
+     * Memenuhi baris nota yang tadinya terjual saat stok sistem kurang (jumlah_kurang > 0).
+     * Dipanggil sesudah barang masuk. Urutan: nota terlama dulu. Tiap baris mengambil stok lewat FIFO
+     * (stok berkurang + mutasi "terjual"), HPP hasil FIFO ditambahkan ke HPP baris nota,
+     * dan jumlah_kurang dikurangi. Nota yang berstatus batal dilewati.
+     * Dipanggil dari dalam transaksi terima(), jadi ikut batal kalau transaksi gagal.
+     */
+    private function penuhiKekurangan(StokService $stok, int $barangId): void
+    {
+        $antrean = DetailPenjualan::where('barang_id', $barangId)
+            ->where('jumlah_kurang', '>', 0)
+            ->whereHas('penjualan', fn ($q) => $q->where('status', '!=', 'batal'))
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get();
+
+        foreach ($antrean as $baris) {
+            $tersedia = (int) Barang::whereKey($barangId)->value('stok_tersedia');
+            if ($tersedia <= 0) {
+                break;
+            }
+
+            $ambil = min((int) $baris->jumlah_kurang, $tersedia);
+
+            $hpp = $stok->keluarFifo(
+                $barangId,
+                $ambil,
+                'terjual',
+                'penjualan',
+                (int) $baris->penjualan_id,
+                'Memenuhi stok yang kurang saat nota dibuat'
+            );
+
+            $baris->forceFill([
+                'hpp'           => (float) $baris->hpp + $hpp,
+                'jumlah_kurang' => (int) $baris->jumlah_kurang - $ambil,
+            ])->save();
+        }
     }
 }

@@ -17,6 +17,13 @@ return new class extends Migration
             $table->decimal('harga_jual', 12, 2);
             $table->decimal('hpp', 12, 2)->default(0);
 
+            // Bagian dari "jumlah" yang terjual saat stok sistem kosong/kurang (belum ada barangnya).
+            // Berkurang otomatis saat PO diverifikasi dan barangnya masuk. HPP bagian ini diisi saat itu.
+            $table->unsignedInteger('jumlah_kurang')->default(0);
+            // Diisi saat petugas/Owner mencentang "Sudah dipesan" di dashboard (baris hilang dari daftar).
+            $table->timestamp('sudah_dipesan_pada')->nullable();
+            $table->unsignedBigInteger('sudah_dipesan_oleh')->nullable();
+
             // Teks ukuran lensa custom. Disusun otomatis server dari kolom lensa_* di bawah (bukan diketik petugas).
             $table->string('keterangan', 150)->nullable();
 
@@ -27,6 +34,8 @@ return new class extends Migration
             $table->decimal('lensa_add', 4, 2)->nullable();
 
             $table->timestamps();
+
+            $table->index(['barang_id', 'jumlah_kurang']);
         });
     }
 

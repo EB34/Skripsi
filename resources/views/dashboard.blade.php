@@ -45,6 +45,15 @@
     .ringkas-baris { display: flex; justify-content: space-between; align-items: center; font-size: .78rem; padding: 6px 0; border-bottom: 1px solid #d8d8d8; }
     .ringkas-baris:last-child { border-bottom: 0; }
     .ringkas-judul { font-size: .68rem; font-weight: 700; color: #555; text-transform: uppercase; letter-spacing: .04em; margin: 12px 0 2px; }
+
+    /* Barang terjual saat stok kurang: perlu dipesan ke supplier */
+    .dash-pesan { background: #fdeaea; border: 1px solid #e3a3a3; }
+    .pesan-item {
+        background: #fff; border-radius: 8px; padding: 10px 12px; margin-bottom: 8px;
+        display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
+    }
+    .pesan-item:last-child { margin-bottom: 0; }
+    .badge-kurang { background: #a31515; color: #fff; font-size: .68rem; font-weight: 700; border-radius: 999px; padding: 2px 10px; }
 </style>
 @endpush
 
@@ -53,6 +62,8 @@
     $rp  = fn ($v) => 'Rp ' . number_format((float) $v, 0, ',', '.');
     $uk  = fn ($v) => $v === null ? '-' : (((float) $v > 0 ? '+' : '') . number_format((float) $v, 2, '.', ''));
     $labelStatus = \App\Models\PesananKacamata::STATUS;
+    // Dikirim DashboardController; kosong kalau belum dikirim supaya halaman tidak error
+    $kurangStok = $kurangStok ?? collect();
 @endphp
 
 {{-- ===== Sapaan + tombol cepat ===== --}}
@@ -76,6 +87,55 @@
         @endif
     </div>
 </div>
+
+{{-- ===== Barang terjual saat stok kosong: perlu dipesan ke supplier (Owner dan Staff) ===== --}}
+@if ($kurangStok->isNotEmpty())
+    <div class="dash-card dash-pesan mb-3">
+        <div class="d-flex justify-content-between align-items-start mb-3 flex-wrap gap-2">
+            <div>
+                <h2 class="dash-judul"><i class="bi bi-bell-fill"></i> Perlu Dipesan ke Supplier ({{ $kurangStok->count() }})</h2>
+                <div class="dash-sub">
+                    Barang ini sudah dibeli customer tetapi stok sistem kosong. Kalau sudah dipesan, klik "Sudah dipesan" supaya hilang dari daftar.
+                    @if (! $isOwner) Ingatkan Owner untuk memesannya. @endif
+                </div>
+            </div>
+        </div>
+
+        @foreach ($kurangStok as $k)
+            <div class="pesan-item">
+                <div>
+                    <div style="font-weight:700;font-size:.85rem">
+                        {{ $k->barang->merk }}
+                        <span class="mono dash-sub">({{ $k->barang->kode_model }})</span>
+                    </div>
+                    @if ($k->barang->ukuran_label)
+                        <div class="dash-sub">{{ $k->barang->ukuran_label }}</div>
+                    @endif
+                    <div class="dash-sub">
+                        Nota {{ $k->penjualan->nomor_nota }}
+                        &middot; {{ $k->penjualan->customer?->nama ?? '-' }}
+                    </div>
+                </div>
+                    <div class="d-flex align-items-center gap-3">
+                    <span class="badge-kurang">Kurang {{ $k->jumlah_kurang }}</span>
+                    @if ($isOwner)
+                        <a href="{{ route('pembelian.index', ['kurang' => $k->id]) }}"
+                           class="btn btn-primary btn-sm py-0 px-2" style="font-size:.74rem">
+                            <i class="bi bi-truck"></i> Buat PO
+                        </a>
+                    @endif
+                    <form method="POST" action="{{ route('kekurangan.dipesan', $k->id) }}"
+                          onsubmit="return confirm('Tandai {{ $k->barang->kode_model }} sudah dipesan ke supplier? Barang ini akan hilang dari daftar.');">
+                        @csrf
+                        <button type="submit" class="btn btn-success btn-sm py-0 px-2" style="font-size:.74rem">
+                            <i class="bi bi-check-lg"></i> Sudah dipesan
+                        </button>
+                    </form>
+                </div>
+            </div>
+        @endforeach
+    </div>
+@endif
 
 {{-- ===== Pilihan periode ===== --}}
 <div class="d-flex flex-wrap align-items-center gap-2 mb-3">

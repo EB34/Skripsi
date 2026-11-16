@@ -28,8 +28,9 @@
         user-select: none;
     }
     .pos-card:hover { border-color: var(--kuning); }
-    .pos-card.habis { opacity: .5; cursor: not-allowed; }
-    .pos-card.habis:hover { border-color: transparent; }
+    /* Stok sistem 0: tetap bisa dijual, kekurangannya masuk daftar "Perlu Dipesan" di dashboard */
+    .pos-card.kosong { background: #f3e3e3; }
+    .pos-card .info-kosong { font-size: .66rem; font-weight: 600; color: #a31515; }
     .pos-card .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
     .pos-card .nama { font-weight: 700; font-size: .88rem; }
     .pos-card .info { font-size: .68rem; color: #555; margin-bottom: 8px; }
@@ -64,6 +65,7 @@
     .cart-nama { font-size: .8rem; font-weight: 600; }
     .cart-ukuran { font-size: .68rem; font-weight: 600; color: #1f5f87; }
     .cart-harga { font-size: .7rem; color: #555; }
+    .cart-warn { font-size: .66rem; font-weight: 600; color: #a31515; margin-top: 2px; }
     .cart-qty { display: flex; align-items: center; gap: 6px; font-size: .8rem; font-weight: 600; }
     /* Isian harga dan ukuran untuk lensa custom */
     .cart-extra { flex: 0 0 100%; display: grid; gap: 6px; }
@@ -175,10 +177,10 @@
                 @php
                     // Definisi "menipis" per barang (stok_minimum), sama dengan halaman Pengelolaan Stok
                     $kelasStok = $b->status_stok === 'aman' ? '' : $b->status_stok;
-                    // Lensa custom tidak punya stok, jadi tidak pernah dianggap habis
-                    $habis = ! $b->tanpa_stok && $b->stok_tersedia <= 0;
+                    // Stok sistem kosong: barang tetap bisa dijual (kekurangannya dicatat). Lensa custom tidak punya stok.
+                    $kosong = ! $b->tanpa_stok && $b->stok_tersedia <= 0;
                 @endphp
-                <div class="pos-card {{ $habis ? 'habis' : '' }}"
+                <div class="pos-card {{ $kosong ? 'kosong' : '' }}"
                      data-id="{{ $b->id }}"
                      data-kode="{{ $b->kode_model }}"
                      data-merk="{{ $b->merk }}"
@@ -202,6 +204,9 @@
                             <br><span class="ukuran">Harga dan ukuran diisi di keranjang</span>
                         @elseif ($b->ukuran_label)
                             <br><span class="ukuran">{{ $b->ukuran_label }}</span>
+                        @endif
+                        @if ($kosong)
+                            <br><span class="info-kosong">Stok kosong, tetap bisa dijual (masuk daftar pesan)</span>
                         @endif
                     </div>
                     <div class="bawah">
@@ -492,6 +497,15 @@
             } else {
                 row.querySelector('.cart-harga').textContent = rp(it.harga) + ' x ' + it.qty + ' = ' + rp(it.harga * it.qty);
 
+                // Jumlah melebihi stok sistem: tetap boleh, server mencatat kekurangannya ke daftar "Perlu Dipesan"
+                if (it.qty > it.stok) {
+                    const peringatan = document.createElement('div');
+                    peringatan.className = 'cart-warn';
+                    peringatan.textContent = 'Stok sistem ' + it.stok + ', kurang ' + (it.qty - it.stok)
+                        + ' (masuk daftar pesan ke supplier)';
+                    row.querySelector('.cart-info').appendChild(peringatan);
+                }
+
                 kolomQty.innerHTML = `
                     <button type="button" class="icon-btn kurang">-</button>
                     <span class="jml"></span>
@@ -505,7 +519,7 @@
                     render();
                 };
                 kolomQty.querySelector('.tambah').onclick = () => {
-                    if (it.qty < it.stok) it.qty++;
+                    if (it.qty < 999) it.qty++;
                     render();
                 };
             }
@@ -549,8 +563,8 @@
             return;
         }
 
-        const stok = parseInt(kartu.dataset.stok);
-        if (stok <= 0) return;
+        // Stok sistem dipakai hanya untuk peringatan di keranjang; jumlah tidak dibatasi oleh stok
+        const stok = Math.max(parseInt(kartu.dataset.stok) || 0, 0);
 
         const id = kartu.dataset.id;
         if (!keranjang[id]) {
@@ -567,7 +581,7 @@
                 sph: '', cyl: '', axis: '', add: '',
             };
         }
-        keranjang[id].qty = Math.min(keranjang[id].qty + jumlah, stok);
+        keranjang[id].qty = Math.min(keranjang[id].qty + jumlah, 999);
         render();
     }
 

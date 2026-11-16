@@ -21,6 +21,7 @@ use App\Http\Controllers\TemplateNotifikasiController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\KategoriBarangController;
 use App\Http\Controllers\StokImportController;
+use App\Http\Controllers\KekuranganStokController;
 
 // Route::get('/', function () {
 //     return view('welcome');
@@ -36,8 +37,11 @@ Route::middleware('guest')->group(function () {
 Route::middleware('auth')->group(function () {
     Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
+    Route::post('/kekurangan-stok/{detail}/dipesan', [KekuranganStokController::class, 'tandai'])->whereNumber('detail')->name('kekurangan.dipesan');
     Route::resource('customer', CustomerController::class)->except('show');
     Route::post('customer/{customer}/refraksi', [RefraksiController::class, 'store'])->name('refraksi.store');
+    Route::post('/kekurangan-stok/{detail}/dipesan', [KekuranganStokController::class, 'tandai'])
+        ->whereNumber('detail')->name('kekurangan.dipesan');
 
     // Pembelian Supplier: Petugas boleh melihat daftar, melihat hasil, dan memverifikasi penerimaan fisik.
     // Membuat PO (ada harga beli) dipindah ke grup role:owner di bawah.

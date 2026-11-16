@@ -9,6 +9,7 @@ use App\Models\Penjualan;
 use App\Models\PesananKacamata;
 use App\Models\ReturSupplier;
 use App\Models\User;
+use App\Models\DetailPenjualan;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
@@ -65,6 +66,14 @@ class DashboardController extends Controller
 
             // Jumlah nota dalam periode (angka saja, aman untuk Staff)
             'jumlahNota' => Penjualan::whereBetween('tanggal', [$awal->toDateString(), $akhir->toDateString()])->count(),
+
+            // Barang yang terjual saat stok sistem kurang dan belum ditandai "sudah dipesan" (Owner dan Staff, tanpa harga)
+            'kurangStok' => DetailPenjualan::with(['barang', 'penjualan.customer'])
+                ->where('jumlah_kurang', '>', 0)
+                ->whereNull('sudah_dipesan_pada')
+                ->whereHas('penjualan', fn ($q) => $q->where('status', '!=', 'batal'))
+                ->orderBy('id')
+                ->get(),
         ];
 
         // ===== Data khusus Staff =====
@@ -87,7 +96,7 @@ class DashboardController extends Controller
 
         $rusak = BarangRusak::whereBetween('created_at', [$awal, $akhir]);
         $data['rusakDilaporkan'] = (clone $rusak)->count();
-        $data['rusakMenunggu']   = (clone $rusak)->where('status', 'menunggu_keputusan')->count();
+        $data['rusakMenunggu']   = (clone $rusak)->where('status', 'menunggu_barang_rusak' === '' ? '' : 'menunggu_keputusan')->count();
 
         $data['returPerStatus'] = ReturSupplier::whereBetween('tanggal', [$awal->toDateString(), $akhir->toDateString()])
             ->selectRaw('status, COUNT(*) as total')

@@ -195,9 +195,12 @@ class PenjualanController extends Controller
         // (atau ditutup manual di halaman nota). Selain itu langsung selesai.
         $status = ($adaLensa || $bayarDp) ? 'berjalan' : 'selesai';
 
+        // Diisi di dalam transaksi: barang yang terjual padahal stok sistem kurang (untuk pesan setelah simpan)
+        $kekurangan = [];
+
         try {
             $penjualan = DB::transaction(function () use (
-                $data, $baris, $diskon, $total, $uang, $dibayarSekarang, $bayarDp, $status, $stok
+                $data, $baris, $diskon, $total, $uang, $dibayarSekarang, $bayarDp, $status, $stok, &$kekurangan
             ) {
                 // Nomor nota: INV-ddmmyyyy-urutan di hari itu
                 $urut  = Penjualan::whereDate('tanggal', now()->toDateString())->count() + 1;
@@ -223,13 +226,29 @@ class PenjualanController extends Controller
                 foreach ($baris as $r) {
                     $idBarang = $r['barang']->id;
 
-                    // Barang biasa: FIFO mengurangi stok, batch, dan mencatat mutasi, lalu mengembalikan HPP baris ini.
-                    // Lensa custom: tidak ada stok yang dipotong. HPP diisi 0 dulu karena harga beli dari supplier belum diketahui.
-                    $hpp = $r['custom']
-                        ? 0.0
-                        : $stok->keluarFifo($idBarang, $r['jumlah'], 'terjual', 'penjualan', $p->id, null, null, $waktu);
+                    if ($r['custom']) {
+                        // Lensa custom: tidak ada stok yang dipotong. HPP diisi 0 dulu, nanti dari PO.
+                        $hpp    = 0.0;
+                        $kurang = 0;
+                    } else {
+                        // Stok sistem dibaca dengan baris barang terkunci, supaya aman dari transaksi lain yang bersamaan.
+                        $stokAda = (int) Barang::whereKey($idBarang)->lockForUpdate()->value('stok_tersedia');
+                        $ambil   = min($r['jumlah'], max($stokAda, 0));
+                        $kurang  = $r['jumlah'] - $ambil;
 
-                    $p->detail()->create([
+                        // Bagian yang ada stoknya: FIFO mengurangi stok, batch, mencatat mutasi, dan mengembalikan HPP.
+                        // Bagian yang kurang: HPP 0 dulu, diisi saat PO barang itu diverifikasi.
+                        $hpp = $ambil > 0
+                            ? $stok->keluarFifo($idBarang, $ambil, 'terjual', 'penjualan', $p->id, null, null, $waktu)
+                            : 0.0;
+
+                        if ($kurang > 0) {
+                            $kekurangan[] = "{$r['barang']->kode_model} (kurang {$kurang})";
+                        }
+                    }
+
+                    // make() + forceFill: kolom jumlah_kurang tidak bergantung pada $fillable di model DetailPenjualan
+                    $detail = $p->detail()->make([
                         'barang_id'  => $idBarang,
                         'jumlah'     => $r['jumlah'],
                         'harga_jual' => $r['harga'],
@@ -240,6 +259,8 @@ class PenjualanController extends Controller
                         'lensa_axis' => $r['axis'],
                         'lensa_add'  => $r['add'],
                     ]);
+                    $detail->forceFill(['jumlah_kurang' => $kurang]);
+                    $detail->save();
                 }
 
                 $p->pembayaran()->create([
@@ -254,7 +275,7 @@ class PenjualanController extends Controller
                 return $p;
             });
         } catch (RuntimeException $e) {
-            // Misalnya stok tidak cukup: semua perubahan otomatis dibatalkan
+            // Misalnya data batch tidak konsisten: semua perubahan otomatis dibatalkan
             return back()->withInput()->with('error', $e->getMessage());
         }
 
@@ -262,6 +283,10 @@ class PenjualanController extends Controller
         if ($bayarDp) {
             $pesan .= ' DP Rp ' . number_format($dibayarSekarang, 0, ',', '.')
                 . ' diterima. Buat pesanannya lewat menu Pesanan Kacamata > Buat Pesanan Baru.';
+        }
+        if ($kekurangan) {
+            $pesan .= ' Stok sistem kurang untuk: ' . implode(', ', $kekurangan)
+                . '. Barang ini sudah masuk daftar "Perlu Dipesan" di dashboard.';
         }
 
         return redirect()->route('penjualan.show', $penjualan)->with('success', $pesan);

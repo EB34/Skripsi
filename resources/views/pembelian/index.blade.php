@@ -451,11 +451,11 @@
             'teks' => $c->label_nota . ' | Ukuran: ' . ($c->keterangan ?: '-'),
         ])->values();
     @endphp
-    <div id="data-pembelian" hidden
-         data-barang="{{ json_encode($barangJs) }}"
-         data-custom="{{ json_encode($customJs) }}"
-         data-lama="{{ json_encode($bukaModalBuat ? array_values(old('items', [])) : []) }}"
-         data-buka="{{ $bukaModalBuat ? '1' : '0' }}"></div>
+        <div id="data-pembelian" hidden
+        data-barang="{{ json_encode($barangJs) }}"
+        data-custom="{{ json_encode($customJs) }}"
+        data-lama="{{ json_encode($bukaModalBuat ? array_values(old('items', [])) : ($prefill ?? [])) }}"
+        data-buka="{{ ($bukaModalBuat || ! empty($prefill)) ? '1' : '0' }}"></div>
 @endif
 @endsection
 
