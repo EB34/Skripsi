@@ -39,6 +39,7 @@ class StokImportController extends Controller
         // Baca baris pertama sebagai judul kolom (kode_model, jumlah, harga_beli, tanggal_masuk)
         $sheets = Excel::toCollection(new class implements WithHeadingRow {}, $request->file('file'));
         $rows   = $sheets->first() ?? collect();
+        dd($rows->take(3)->toArray());
 
         $kodeSemua = $rows->pluck('kode_model')->filter()->map(fn ($k) => trim((string) $k))->unique();
         $barang    = Barang::whereIn('kode_model', $kodeSemua)->get()->keyBy('kode_model');

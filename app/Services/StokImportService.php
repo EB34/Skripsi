@@ -49,6 +49,8 @@ class StokImportService extends StokService
                 'harga_beli'       => $hargaBeli,
                 'sisa_jumlah'      => $jumlah,
                 'tanggal_masuk'    => $tanggal,
+                'created_at'       => $tanggal,
+                'updated_at'       => $tanggal,
             ])->save();
 
             $barang->stok_tersedia += $jumlah;

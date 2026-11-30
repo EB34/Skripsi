@@ -23,4 +23,15 @@ class DetailPembelian extends Model
     {
         return $this->detailPenjualan?->label_nota;
     }
+    protected static function booted(): void
+    {
+    static::creating(function (self $m) {
+            // Hanya batch non-PO (stok awal/koreksi/seeder). Item PO yang belum diterima tetap null.
+            if ($m->pembelian_id === null) {
+                $waktu = $m->tanggal_masuk ?? $m->created_at ?? now();
+                $m->tanggal_masuk = $waktu;
+                $m->created_at    = $m->created_at ?? $waktu;
+            }
+        });
+    }
 }

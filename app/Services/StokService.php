@@ -541,4 +541,35 @@ class StokService
             'user_id'        => $userId ?? Auth::id(),
         ]);
     }
+    public function stokAwal(
+        int $barangId,
+        int $jumlah,
+        float $hargaBeli,
+        ?\DateTimeInterface $tanggal = null
+        ): void {
+            DB::transaction(function () use ($barangId, $jumlah, $hargaBeli, $tanggal) {
+            $barang = Barang::lockForUpdate()->findOrFail($barangId);
+            $waktu  = $tanggal ?? $barang->created_at ?? now();
+
+            (new DetailPembelian())->forceFill([
+                'pembelian_id'     => null,
+                'barang_id'        => $barang->id,
+                'jumlah_dipesan'   => $jumlah,
+                'jumlah_diterima'  => $jumlah,
+                'jumlah_cacat'     => 0,
+                'keterangan_cacat' => null,
+                'harga_beli'       => $hargaBeli,
+                'sisa_jumlah'      => $jumlah,
+                'tanggal_masuk'    => $waktu,
+                'created_at'       => $waktu,
+            ])->save();
+
+            $barang->stok_tersedia += $jumlah;
+            $barang->save();
+
+            $this->tambahStokLokasi($barang->id, $this->gudangTujuan()->id, $jumlah);
+
+            $this->catatMutasi($barang, 'penyesuaian', $jumlah, null, null, 'Stok awal', null, $waktu);
+        });
+    }
 }

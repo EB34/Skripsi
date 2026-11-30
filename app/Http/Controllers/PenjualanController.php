@@ -202,12 +202,18 @@ class PenjualanController extends Controller
             $penjualan = DB::transaction(function () use (
                 $data, $baris, $diskon, $total, $uang, $dibayarSekarang, $bayarDp, $status, $stok, &$kekurangan
             ) {
-                // Nomor nota: INV-ddmmyyyy-urutan di hari itu
-                $urut  = Penjualan::whereDate('tanggal', now()->toDateString())->count() + 1;
-                $nomor = 'INV-' . now()->format('dmY') . '-' . $urut;
                 $waktu = ! empty($data['tanggal_transaksi'])
                 ? Carbon::parse($data['tanggal_transaksi'])
                 : now();
+
+                // Nomor nota: INV-ddmmyyyy-urutan, berdasarkan tanggal transaksi
+                $awalan   = 'INV-' . $waktu->format('dmY') . '-';
+                $terakhir = Penjualan::where('nomor_nota', 'like', $awalan . '%')
+                    ->lockForUpdate()
+                    ->pluck('nomor_nota')
+                    ->map(fn ($n) => (int) substr($n, strlen($awalan)))
+                    ->max() ?? 0;
+                $nomor = $awalan . ($terakhir + 1);
 
                 $p = Penjualan::create([
                     'nomor_nota'        => $nomor,
