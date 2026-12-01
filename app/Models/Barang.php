@@ -102,4 +102,12 @@ class Barang extends Model
     {
         return $this->gambar ? asset('storage/' . $this->gambar) : null;
     }
+
+    /** Label untuk dropdown: "SVWMC - Lensa Single Vision MC index 1,56 | SPH -1.50 / CYL 0.00" */
+    public function getLabelLengkapAttribute(): string
+    {
+        $label = $this->kode_model . ' - ' . $this->merk;
+
+        return $this->ukuran_label ? $label . ' | ' . $this->ukuran_label : $label;
+    }
 }

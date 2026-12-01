@@ -5,8 +5,6 @@
 @push('styles')
 <style>
     button.btn-abu { cursor: pointer; }
-    /* .po-tabel th { background: #efefef; font-size: .78rem; text-align: center; vertical-align: middle; }
-    .po-tabel td { font-size: .8rem; vertical-align: middle; } */
     .status-po {
         display: inline-block; font-size: .7rem; font-weight: 600;
         padding: 3px 10px; border-radius: 6px; border: 1px solid;
@@ -57,7 +55,7 @@
         overflow-y: auto;
     }
 
-        /* Popup Buat PO spy bisa discroll*/
+    /* Popup Buat PO supaya bisa di-scroll */
     .modal-dialog-scrollable .modal-content > form {
         display: flex;
         flex-direction: column;
@@ -71,6 +69,7 @@
         overflow-y: auto;
     }
 
+    /* Combobox supplier */
     .sup-combo { position: relative; }
     .sup-list {
         position: absolute; left: 0; right: 0; top: 100%;
@@ -97,6 +96,21 @@
         color: #000; text-decoration: none;
     }
     .sup-tambah:hover { background: #ffe11a; color: #000; }
+
+    /* Combobox barang (position: fixed supaya tidak terpotong .table-responsive) */
+    .brg-list {
+        position: fixed;
+        z-index: 1100;
+        background: #fff;
+        border: 1px solid #ccc;
+        border-radius: 8px;
+        max-height: 260px;
+        overflow-y: auto;
+        box-shadow: 0 6px 16px rgba(0, 0, 0, .15);
+    }
+    .brg-opt { padding: 8px 12px; font-size: .85rem; cursor: pointer; }
+    .brg-opt:hover, .brg-opt.sorot { background: #fff3b0; }
+    .brg-info { padding: 8px 12px; font-size: .78rem; color: #888; }
 </style>
 @endpush
 
@@ -157,11 +171,14 @@
                                 <div>
                                     {{ $d->jumlah_dipesan }} pcs {{ $d->barang->merk }}
                                     <span class="mono text-muted">({{ $d->barang->kode_model }})</span>
-                                    @if ($d->detail_penjualan_id)
-                                    <span class="badge-custom">Custom</span>
-                                    @if ($d->diretur)
-                                    <span class="badge-custom" style="background:#fddede;color:#a31515;border-color:#f0a0a0">Diretur, dipesan ulang</span>
+                                    @if ($d->barang->ukuran_label)
+                                        <span class="text-primary fw-semibold" style="font-size:.75rem">{{ $d->barang->ukuran_label }}</span>
                                     @endif
+                                    @if ($d->detail_penjualan_id)
+                                        <span class="badge-custom">Custom</span>
+                                        @if ($d->diretur)
+                                            <span class="badge-custom" style="background:#fddede;color:#a31515;border-color:#f0a0a0">Diretur, dipesan ulang</span>
+                                        @endif
                                         <div style="font-size:.7rem" class="text-muted">
                                             {{ $d->label_nota }} | Ukuran: {{ $d->keterangan_ukuran ?: '-' }}
                                         </div>
@@ -223,6 +240,9 @@
             <form method="POST" action="{{ route('pembelian.store') }}">
                 @csrf
                 <input type="hidden" name="_form" value="buat">
+
+                {{-- Daftar pilihan barang (dipakai bersama oleh semua baris) --}}
+                <div class="brg-list d-none" id="brg-list"></div>
 
                 <div class="modal-header">
                     <h5 class="modal-title fw-bold">
@@ -386,6 +406,9 @@
                                                 <span class="mono text-muted">({{ $d->barang->kode_model }})</span>
                                                 @if ($isCustom) <span class="badge-custom">Custom</span> @endif
                                             </div>
+                                            @if ($d->barang->ukuran_label)
+                                                <div class="text-primary fw-semibold" style="font-size:.78rem">{{ $d->barang->ukuran_label }}</div>
+                                            @endif
                                             @if ($isCustom)
                                                 <div class="text-muted" style="font-size:.72rem">
                                                     {{ $d->label_nota }}<br>Ukuran: {{ $d->keterangan_ukuran ?: '-' }}
@@ -406,12 +429,12 @@
                                         <div class="col-md-6">
                                             <label class="form-label" style="font-size:.8rem">Jumlah Cacat:</label>
                                             @if ($isCustom)
-                                            <input type="number" name="item[{{ $d->id }}][cacat]"
-                                            min="0" max="1" value="0" required class="form-control">
-                                            <div class="form-text">Isi 1 kalau lensa custom ini cacat atau salah ukuran. Retur ke supplier dibuat otomatis, stok tidak berubah, dan HPP nota tidak diisi.</div>
+                                                <input type="number" name="item[{{ $d->id }}][cacat]"
+                                                       min="0" max="1" value="0" required class="form-control">
+                                                <div class="form-text">Isi 1 kalau lensa custom ini cacat atau salah ukuran. Retur ke supplier dibuat otomatis, stok tidak berubah, dan HPP nota tidak diisi.</div>
                                             @else
                                                 <input type="number" name="item[{{ $d->id }}][cacat]"
-                                                min="0" value="0" required class="form-control">
+                                                       min="0" value="0" required class="form-control">
                                             @endif
                                         </div>
                                         <div class="col-12">
@@ -445,17 +468,17 @@
 {{-- Data untuk JavaScript dititipkan di atribut HTML (hanya Owner yang butuh) --}}
 @if ($isOwner)
     @php
-        $barangJs = $barang->map(fn ($b) => ['id' => $b->id, 'teks' => $b->kode_model . ' - ' . $b->merk])->values();
+        $barangJs = $barang->map(fn ($b) => ['id' => $b->id, 'teks' => $b->label_lengkap])->values();
         $customJs = $custom->map(fn ($c) => [
             'id'   => $c->id,
             'teks' => $c->label_nota . ' | Ukuran: ' . ($c->keterangan ?: '-'),
         ])->values();
     @endphp
-        <div id="data-pembelian" hidden
-        data-barang="{{ json_encode($barangJs) }}"
-        data-custom="{{ json_encode($customJs) }}"
-        data-lama="{{ json_encode($bukaModalBuat ? array_values(old('items', [])) : ($prefill ?? [])) }}"
-        data-buka="{{ ($bukaModalBuat || ! empty($prefill)) ? '1' : '0' }}"></div>
+    <div id="data-pembelian" hidden
+         data-barang="{{ json_encode($barangJs) }}"
+         data-custom="{{ json_encode($customJs) }}"
+         data-lama="{{ json_encode($bukaModalBuat ? array_values(old('items', [])) : ($prefill ?? [])) }}"
+         data-buka="{{ ($bukaModalBuat || ! empty($prefill)) ? '1' : '0' }}"></div>
 @endif
 @endsection
 
@@ -528,23 +551,26 @@
         } else {
             tr.innerHTML = `
                 <td>
-                    <select name="items[${i}][barang_id]" class="form-select" required>
-                        <option value="">-- Pilih barang --</option>
-                    </select>
+                    <div class="brg-combo">
+                        <input type="hidden" name="items[${i}][barang_id]" class="brg-id">
+                        <input type="text" class="form-control brg-cari" autocomplete="off"
+                               placeholder="Ketik kode, merk, atau ukuran...">
+                    </div>
                 </td>
                 <td><input type="number" name="items[${i}][jumlah]" class="form-control jumlah" min="1" required></td>
                 <td><input type="number" name="items[${i}][harga_beli]" class="form-control harga" min="0" step="any" required></td>
                 <td class="subtotal text-end">Rp 0</td>
                 <td><button type="button" class="icon-btn hapus" title="Hapus baris"><i class="bi bi-x-lg"></i></button></td>
             `;
-            const pilihan = tr.querySelector('select');
-            daftarBarang.forEach(b => {
-                const opsi = document.createElement('option');
-                opsi.value = b.id;
-                opsi.textContent = b.teks;
-                pilihan.appendChild(opsi);
-            });
-            pilihan.value = data.barang_id ?? '';
+
+            // Pulihkan pilihan lama (validasi server gagal atau dari tombol Buat PO di dashboard)
+            if (data.barang_id) {
+                const b = daftarBarang.find(x => String(x.id) === String(data.barang_id));
+                if (b) {
+                    tr.querySelector('.brg-id').value   = b.id;
+                    tr.querySelector('.brg-cari').value = b.teks;
+                }
+            }
             tr.querySelector('.jumlah').value = data.jumlah ?? '';
         }
 
@@ -555,6 +581,156 @@
         hitung();
     }
 
+    // ===== Combobox barang (ketik untuk mencari) =====
+    const brgList     = document.getElementById('brg-list');
+    const modalBodyPo = brgList.closest('form').querySelector('.modal-body');
+    let brgInput = null;   // input teks yang sedang aktif
+    let brgSorot = -1;
+
+    function brgLabel(id) {
+        const b = daftarBarang.find(x => String(x.id) === String(id));
+        return b ? b.teks : '';
+    }
+
+    function brgPosisi() {
+        if (!brgInput) { return; }
+        const r = brgInput.getBoundingClientRect();
+        brgList.style.left  = r.left + 'px';
+        brgList.style.top   = (r.bottom + 4) + 'px';
+        brgList.style.width = r.width + 'px';
+    }
+
+function brgRender(teks) {
+    const kata  = teks.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const hasil = daftarBarang.filter(b => {
+        const t = b.teks.toLowerCase();
+        return kata.every(k => t.includes(k));
+    });
+
+    brgList.innerHTML = '';
+    brgSorot = -1;
+
+    if (!hasil.length) {
+        brgList.innerHTML = '<div class="brg-info">Barang tidak ditemukan.</div>';
+        return;
+    }
+
+    // Semua hasil ditampilkan; dirangkai dulu lalu dimasukkan sekali supaya cepat
+    const frag = document.createDocumentFragment();
+    hasil.forEach(b => {
+        const d = document.createElement('div');
+        d.className = 'brg-opt';
+        d.dataset.id = b.id;
+        d.textContent = b.teks;
+        frag.appendChild(d);
+    });
+    brgList.appendChild(frag);
+}
+
+    function brgBuka(input) {
+        brgInput = input;
+        brgPosisi();
+        brgList.classList.remove('d-none');
+    }
+
+    function brgTutup() {
+        brgList.classList.add('d-none');
+        if (brgInput && document.body.contains(brgInput)) {
+            // Kembalikan teks ke barang yang terpilih (atau kosong kalau belum ada)
+            brgInput.value = brgLabel(brgInput.closest('.brg-combo').querySelector('.brg-id').value);
+        }
+        brgInput = null;
+    }
+
+    function brgPilih(opsi) {
+        const combo = brgInput.closest('.brg-combo');
+        combo.querySelector('.brg-id').value = opsi.dataset.id;
+        brgInput.classList.remove('is-invalid');
+        const tr = brgInput.closest('tr');
+        brgTutup();
+        tr.querySelector('.jumlah').focus();   // lanjut ke kolom Jumlah
+    }
+
+    function brgAturSorot(i) {
+        const opsi = Array.from(brgList.querySelectorAll('.brg-opt'));
+        opsi.forEach(o => o.classList.remove('sorot'));
+        if (!opsi.length) { brgSorot = -1; return; }
+        brgSorot = (i + opsi.length) % opsi.length;
+        opsi[brgSorot].classList.add('sorot');
+        opsi[brgSorot].scrollIntoView({ block: 'nearest' });
+    }
+
+    body.addEventListener('focusin', e => {
+        if (!e.target.classList.contains('brg-cari')) { return; }
+        brgBuka(e.target);
+        brgRender('');
+        e.target.select();
+    });
+
+    body.addEventListener('click', e => {
+        if (e.target.classList.contains('brg-cari') && brgList.classList.contains('d-none')) {
+            brgBuka(e.target);
+            brgRender('');
+        }
+    });
+
+    body.addEventListener('input', e => {
+        if (!e.target.classList.contains('brg-cari')) { return; }
+        brgBuka(e.target);
+        brgRender(e.target.value);
+    });
+
+    body.addEventListener('keydown', e => {
+        if (!e.target.classList.contains('brg-cari')) { return; }
+        const terbuka = !brgList.classList.contains('d-none');
+
+        if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            if (!terbuka) { brgBuka(e.target); brgRender(e.target.value); }
+            brgAturSorot(brgSorot + 1);
+        } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            if (!terbuka) { brgBuka(e.target); brgRender(e.target.value); }
+            brgAturSorot(brgSorot < 0 ? -1 : brgSorot - 1);
+        } else if (e.key === 'Enter') {
+            e.preventDefault();
+            if (!terbuka) { return; }
+            const opsi = Array.from(brgList.querySelectorAll('.brg-opt'));
+            const target = brgSorot >= 0 ? opsi[brgSorot] : opsi[0];
+            if (target) { brgPilih(target); }
+        } else if (e.key === 'Escape' && terbuka) {
+            e.stopPropagation();   // supaya popup tidak ikut tertutup
+            brgTutup();
+        } else if (e.key === 'Tab') {
+            brgTutup();
+        }
+    });
+
+    brgList.addEventListener('mousedown', e => e.preventDefault());   // jaga fokus di input
+    brgList.addEventListener('click', e => {
+        const opsi = e.target.closest('.brg-opt');
+        if (opsi && brgInput) { brgPilih(opsi); }
+    });
+
+    document.addEventListener('click', e => {
+        if (!e.target.closest('.brg-combo') && !brgList.contains(e.target)) { brgTutup(); }
+    });
+
+    modalBodyPo.addEventListener('scroll', brgPosisi);
+    window.addEventListener('resize', brgPosisi);
+
+    // Pilihan barang wajib diisi (hidden input tidak bisa pakai atribut required)
+    brgList.closest('form').addEventListener('submit', e => {
+        if (jenisAktif() !== 'stok') { return; }
+        const kosong = Array.from(body.querySelectorAll('.brg-id')).find(h => !h.value);
+        if (kosong) {
+            e.preventDefault();
+            const teks = kosong.closest('.brg-combo').querySelector('.brg-cari');
+            teks.classList.add('is-invalid');
+            teks.focus();
+        }
+    });
+
     // Ganti tampilan sesuai jenis PO (kosongkan baris, mulai dari satu baris baru)
     function aturJenis() {
         const custom = jenisAktif() === 'custom';
@@ -562,6 +738,7 @@
         document.getElementById('kosong-custom').classList.toggle('d-none', !(custom && daftarCustom.length === 0));
         document.getElementById('th-barang').textContent = custom ? 'Lensa Custom (nota & ukuran)' : 'Barang';
         document.getElementById('teks-tambah').textContent = custom ? 'Tambah Lensa Custom' : 'Tambah Barang';
+        brgTutup();
         body.innerHTML = '';
         indeks = 0;
         tambahBaris();
@@ -608,6 +785,9 @@
     if (dataEl.dataset.buka === '1') {
         new bootstrap.Modal(document.getElementById('modalBuatPo')).show();
     }
+
+    // Saat popup ditutup, tutup juga daftar barang
+    document.getElementById('modalBuatPo').addEventListener('hidden.bs.modal', brgTutup);
 </script>
 
 <script>

@@ -39,7 +39,11 @@ class PembelianController extends Controller
             $supplier = Supplier::with('kontak')->orderBy('nama_perusahaan')->get();
 
             // PO barang stok: lensa custom tidak ikut (dipesan lewat jenis "Lensa Custom")
-            $barang = Barang::where('tanpa_stok', false)->orderBy('kode_model')->get();
+            $barang = Barang::where('tanpa_stok', false)
+            ->orderBy('kode_model')
+            ->orderBy('cyl')
+            ->orderBy('sph')
+            ->get();
 
             // Biji lensa custom yang masih menunggu dipesan: nota berjalan dan tidak punya PO aktif
             // (PO yang sudah diretur potong tagihan tidak dihitung, jadi lensanya bisa dipesan ulang)

@@ -39,6 +39,9 @@
                         <td class="text-start">
                             <span class="fw-bold">{{ $d->barang->merk }}</span>
                             <span class="mono text-muted">({{ $d->barang->kode_model }})</span>
+                            @if ($d->barang->ukuran_label)
+                                <div class="text-primary" style="font-size:.75rem">{{ $d->barang->ukuran_label }}</div>
+                            @endif
                             @if ($isCustom)
                                 <span class="badge bg-secondary">Custom</span>
                                 <div class="text-muted" style="font-size:.72rem">
@@ -79,7 +82,9 @@
         <ul class="mb-0">
             @foreach ($pembelian->retur as $r)
                 @foreach ($r->detail as $rd)
-                    <li>{{ $rd->jumlah }} pcs {{ $rd->barang->merk }} ({{ $rd->barang->kode_model }}) - {{ $r->jenis_label }}, status: {{ $r->status_label }}</li>
+                    <li>{{ $rd->jumlah }} pcs {{ $rd->barang->merk }} ({{ $rd->barang->kode_model }})
+                        @if ($rd->barang->ukuran_label) | {{ $rd->barang->ukuran_label }} @endif
+                        - {{ $r->jenis_label }}, status: {{ $r->status_label }}</li>
                 @endforeach
             @endforeach
         </ul>
