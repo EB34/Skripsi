@@ -220,12 +220,10 @@
                 <a href="{{ route('pesanan.index') }}" class="chip">Lihat semua</a>
             </div>
 
-            @forelse ($antrean as $p)
+                @forelse ($antrean as $p)
                 @php
-                    $frame = $p->frame ? trim($p->frame->merk . ' ' . $p->frame->kode_model) : 'Frame pelanggan';
-                    $lensa = $p->lensa
-                        ? trim($p->lensa->merk . ' ' . $p->lensa->kode_model)
-                        : ($p->jumlah_lensa > 0 ? 'Lensa dari nota' : 'Lensa lama pelanggan');
+                    $namaBarang = fn ($b) => $b ? trim($b->merk . ' ' . $b->kode_model) : null;
+                    $jmlItem    = $p->items->count();
                 @endphp
                 <div class="pesanan-item">
                     <div class="d-flex justify-content-between align-items-start gap-2 flex-wrap">
@@ -233,23 +231,46 @@
                             <span class="nomor-chip mono">{{ $p->nomor_pesanan }}</span>
                             <span class="st-pesanan st-{{ $p->status }} ms-1">{{ $labelStatus[$p->status] ?? $p->status }}</span>
                         </div>
-                        <div class="text-end">
-                            @if ($p->petugas)
-                                <span class="dash-sub"><i class="bi bi-person"></i> {{ $p->petugas->nama }}</span>
-                            @elseif ($p->status === 'menunggu')
-                                <form action="{{ route('pesanan.ambil', $p->id) }}" method="POST" class="d-inline">
-                                    @csrf
-                                    <button class="btn btn-primary btn-sm py-0 px-2" style="font-size:.72rem">Ambil Pesanan</button>
-                                </form>
-                            @endif
-                        </div>
                     </div>
                     <div class="mt-2" style="font-weight:700;font-size:.88rem">{{ $p->customer?->nama ?? '-' }}</div>
-                    <div class="dash-sub">Frame: {{ $frame }} | Lensa: {{ $lensa }}</div>
-                    <div class="resep-baris mono">
-                        <span><b>OD</b> SPH {{ $uk($p->od_sphere) }} | CYL {{ $uk($p->od_cylinder) }} | AX {{ $p->od_axis ?? '-' }}</span>
-                        <span><b>OS</b> SPH {{ $uk($p->os_sphere) }} | CYL {{ $uk($p->os_cylinder) }} | AX {{ $p->os_axis ?? '-' }}</span>
-                    </div>
+
+                    @foreach ($p->items as $it)
+                        @php
+                            $frame = $namaBarang($it->frameDetail?->barang) ?? 'Frame pelanggan';
+
+                            $lensaMata = [];
+                            if ($it->lensaOd) { $lensaMata[] = 'OD: ' . $namaBarang($it->lensaOd->barang); }
+                            if ($it->lensaOs) { $lensaMata[] = 'OS: ' . $namaBarang($it->lensaOs->barang); }
+                            $lensa = $lensaMata ? implode(' · ', $lensaMata) : 'Lensa lama pelanggan';
+                        @endphp
+
+                        <div class="resep-baris d-block">
+                            <div class="d-flex justify-content-between align-items-start gap-2 flex-wrap">
+                                <div class="dash-sub">
+                                    @if ($jmlItem > 1)<b>Kacamata {{ $loop->iteration }}</b> &middot; @endif
+                                    Frame: {{ $frame }} | Lensa: {{ $lensa }}
+                                </div>
+                                <div class="text-end">
+                                    @if ($it->petugas)
+                                        <span class="dash-sub">
+                                            <i class="bi bi-person"></i> {{ $it->petugas->nama }}
+                                            &middot; {{ $labelStatus[$it->status] ?? $it->status }}
+                                        </span>
+                                    @elseif ($it->status === 'menunggu')
+                                        <form action="{{ route('pesanan.ambil', $it) }}" method="POST" class="d-inline"
+                                              onsubmit="return confirm('Ambil kacamata ini untuk Anda kerjakan?')">
+                                            @csrf
+                                            <button class="btn btn-primary btn-sm py-0 px-2" style="font-size:.72rem">Ambil Pesanan</button>
+                                        </form>
+                                    @endif
+                                </div>
+                            </div>
+                            <div class="mono d-flex gap-3 flex-wrap mt-1">
+                                <span><b>OD</b> SPH {{ $uk($it->od_sphere) }} | CYL {{ $uk($it->od_cylinder) }} | AX {{ $it->od_axis ?? '-' }}</span>
+                                <span><b>OS</b> SPH {{ $uk($it->os_sphere) }} | CYL {{ $uk($it->os_cylinder) }} | AX {{ $it->os_axis ?? '-' }}</span>
+                            </div>
+                        </div>
+                    @endforeach
                 </div>
             @empty
                 <div class="text-center dash-sub py-4">Tidak ada pesanan yang sedang berjalan.</div>

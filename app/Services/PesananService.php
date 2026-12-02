@@ -29,25 +29,28 @@ class PesananService
         };
     }
 
-    /** Aturan validasi isian pesanan (nama field: pesanan[...]). */
+    /** Aturan validasi isian pesanan. Tiap kacamata: pesanan[kacamata][urutan][...]. */
     public static function aturan(): array
     {
+        $unit = ['nullable', 'regex:/^\d+-\d+$/'];   // kunci unit "idDetail-nomorBiji", mis. 12-1
+
         $aturan = [
-            'pesanan.refraksi_id'      => ['nullable', 'exists:refraksi,id'],
-            'pesanan.estimasi_selesai' => ['nullable', 'date', 'after_or_equal:today'],
-            'pesanan.keterangan'       => ['nullable', 'string', 'max:255'],
-            'pesanan.pd_total'         => ['nullable', 'numeric', 'between:40,90'],
-            // Kunci unit lensa dari nota, bentuknya "idDetail-nomorBiji" (mis. 12-1)
-            'pesanan.unit_od'          => ['nullable', 'regex:/^\d+-\d+$/'],
-            'pesanan.unit_os'          => ['nullable', 'regex:/^\d+-\d+$/'],
+            'pesanan.estimasi_selesai'        => ['nullable', 'date', 'after_or_equal:today'],
+            'pesanan.keterangan'              => ['nullable', 'string', 'max:255'],
+            'pesanan.kacamata'                => ['required', 'array', 'min:1'],
+            'pesanan.kacamata.*.refraksi_id'  => ['nullable', 'exists:refraksi,id'],
+            'pesanan.kacamata.*.pd_total'     => ['nullable', 'numeric', 'between:40,90'],
+            'pesanan.kacamata.*.frame_unit'   => $unit,
+            'pesanan.kacamata.*.unit_od'      => $unit,
+            'pesanan.kacamata.*.unit_os'      => $unit,
         ];
 
         foreach (self::SISI as $s) {
-            $aturan["pesanan.{$s}_sphere"]   = ['nullable', 'numeric', 'between:-20,20', self::aturanKelipatan025()];
-            $aturan["pesanan.{$s}_cylinder"] = ['nullable', 'numeric', 'between:-10,10', self::aturanKelipatan025()];
-            $aturan["pesanan.{$s}_axis"]     = ['nullable', 'integer', 'between:0,180'];
-            $aturan["pesanan.{$s}_add"]      = ['nullable', 'numeric', 'between:0,10', self::aturanKelipatan025()];
-            $aturan["pesanan.{$s}_mono_pd"]  = ['nullable', 'numeric', 'between:10,50'];
+            $aturan["pesanan.kacamata.*.{$s}_sphere"]   = ['nullable', 'numeric', 'between:-20,20', self::aturanKelipatan025()];
+            $aturan["pesanan.kacamata.*.{$s}_cylinder"] = ['nullable', 'numeric', 'between:-10,10', self::aturanKelipatan025()];
+            $aturan["pesanan.kacamata.*.{$s}_axis"]     = ['nullable', 'integer', 'between:0,180'];
+            $aturan["pesanan.kacamata.*.{$s}_add"]      = ['nullable', 'numeric', 'between:0,10', self::aturanKelipatan025()];
+            $aturan["pesanan.kacamata.*.{$s}_mono_pd"]  = ['nullable', 'numeric', 'between:10,50'];
         }
 
         return $aturan;
@@ -57,19 +60,21 @@ class PesananService
     public static function namaAtribut(): array
     {
         $nama = [
-            'pesanan.refraksi_id'      => 'Data refraksi',
-            'pesanan.estimasi_selesai' => 'Estimasi selesai',
-            'pesanan.keterangan'       => 'Keterangan pesanan',
-            'pesanan.pd_total'         => 'PD total',
-            'pesanan.unit_od'          => 'Lensa mata kanan (OD)',
-            'pesanan.unit_os'          => 'Lensa mata kiri (OS)',
+            'pesanan.estimasi_selesai'       => 'Estimasi selesai',
+            'pesanan.keterangan'             => 'Keterangan pesanan',
+            'pesanan.kacamata'               => 'Kacamata',
+            'pesanan.kacamata.*.refraksi_id' => 'Data refraksi',
+            'pesanan.kacamata.*.pd_total'    => 'PD total',
+            'pesanan.kacamata.*.frame_unit'  => 'Frame',
+            'pesanan.kacamata.*.unit_od'     => 'Lensa mata kanan (OD)',
+            'pesanan.kacamata.*.unit_os'     => 'Lensa mata kiri (OS)',
         ];
         $sisi  = ['od' => 'mata kanan (OD)', 'os' => 'mata kiri (OS)'];
         $kolom = ['sphere' => 'Sphere', 'cylinder' => 'Cylinder', 'axis' => 'Axis', 'add' => 'Add', 'mono_pd' => 'PD'];
 
         foreach ($sisi as $s => $labelSisi) {
             foreach ($kolom as $k => $labelKolom) {
-                $nama["pesanan.{$s}_{$k}"] = "{$labelKolom} {$labelSisi}";
+                $nama["pesanan.kacamata.*.{$s}_{$k}"] = "{$labelKolom} {$labelSisi}";
             }
         }
 
@@ -108,10 +113,32 @@ class PesananService
     }
 
     /**
+     * Memecah baris frame pada nota menjadi unit per buah.
+     * 1 baris x 3 frame = 3 unit (kunci "idDetail-1", "idDetail-2", ...).
+     */
+    public static function unitFrame(Collection $detailFrame): array
+    {
+        $unit = [];
+
+        foreach ($detailFrame as $d) {
+            $b     = $d->barang;
+            $label = trim(($b->merk ?? '') . ' ' . ($b->kode_model ?? ''));
+
+            for ($i = 1; $i <= (int) $d->jumlah; $i++) {
+                $unit[] = [
+                    'key'       => $d->id . '-' . $i,
+                    'detail_id' => $d->id,
+                    'no'        => $i,
+                    'label'     => $label . ((int) $d->jumlah > 1 ? " (unit {$i})" : ''),
+                ];
+            }
+        }
+
+        return $unit;
+    }
+
+    /**
      * Memecah baris lensa pada nota menjadi unit per biji.
-     * 1 baris x 2 biji = 2 unit; dua baris berbeda (-1 dan -2) = 2 unit.
-     * Dipakai untuk mengisi pilihan di form dan untuk memvalidasi kiriman form.
-     *
      * Lensa biasa: SPH/CYL dari data barang. Lensa custom: SPH/CYL/AXIS/ADD dari kolom lensa_* pada baris nota.
      */
     public static function unitLensa(Collection $detailLensa): array
@@ -122,7 +149,7 @@ class PesananService
             $b      = $d->barang;
             $custom = (bool) ($b->tanpa_stok ?? false);
 
-            $label = trim(($b->merk ?? '') . ' ' . ($b->kode_model ?? ''));
+            $label   = trim(($b->merk ?? '') . ' ' . ($b->kode_model ?? ''));
             $rincian = $custom ? trim((string) $d->keterangan) : (string) ($b->ukuran_label ?? '');
             if ($rincian !== '') {
                 $label .= ' | ' . $rincian;
@@ -132,6 +159,7 @@ class PesananService
                 $unit[] = [
                     'key'       => $d->id . '-' . $i,
                     'detail_id' => $d->id,
+                    'no'        => $i,
                     'label'     => $label . ((int) $d->jumlah > 1 ? " (biji {$i})" : ''),
                     'custom'    => $custom,
                     'sph'       => $custom ? self::angka($d->lensa_sph) : self::angka($b->sph ?? null),
@@ -143,6 +171,25 @@ class PesananService
         }
 
         return $unit;
+    }
+
+    /**
+     * Semua unit frame dan lensa pada satu nota, plus batas jumlah kacamata.
+     * Batas = jumlah frame; kalau nota tanpa frame (frame bawaan pelanggan) = jumlah lensa dibagi 2, minimal 1.
+     */
+    public static function unitNota(Collection $detail): array
+    {
+        $frame = $detail->filter(fn ($d) => strtolower((string) $d->barang->jenis) === 'frame');
+        $lensa = $detail->filter(fn ($d) => strtolower((string) $d->barang->jenis) === 'lensa');
+
+        $uf = self::unitFrame($frame);
+        $ul = self::unitLensa($lensa);
+
+        return [
+            'frame' => $uf,
+            'lensa' => $ul,
+            'maks'  => count($uf) > 0 ? count($uf) : max(1, (int) ceil(count($ul) / 2)),
+        ];
     }
 
     private static function angka($v): ?string
@@ -170,13 +217,14 @@ class PesananService
     }
 
     /**
-     * Membuat pesanan dari sebuah nota. Frame dan lensa diambil dari baris nota;
-     * kalau tidak ada di nota, berarti milik pelanggan (bawaan).
-     * Melempar RuntimeException kalau aturan dilanggar (pemanggil menangkapnya).
+     * Membuat pesanan dari sebuah nota, berisi satu atau lebih kacamata.
+     * Frame dan lensa tiap kacamata dipilih dari unit pada nota; yang tidak dipilih berarti milik pelanggan
+     * (bawaan) atau dibawa pulang. Melempar RuntimeException kalau aturan dilanggar.
      */
     public function buatDariNota(Penjualan $penjualan, array $data, ?int $userId = null, ?\Carbon\Carbon $waktu = null): PesananKacamata
     {
         $waktu ??= now();
+
         return DB::transaction(function () use ($penjualan, $data, $userId, $waktu) {
             $nota = Penjualan::with('detail.barang')->lockForUpdate()->findOrFail($penjualan->id);
 
@@ -191,135 +239,161 @@ class PesananService
                 throw new RuntimeException('Nota tanpa pelanggan tidak bisa dibuatkan pesanan.');
             }
 
-            $frame = $nota->detail->filter(fn ($d) => strtolower((string) $d->barang->jenis) === 'frame');
-            $lensa = $nota->detail->filter(fn ($d) => strtolower((string) $d->barang->jenis) === 'lensa');
-
-            if ($frame->isEmpty() && $lensa->isEmpty()) {
+            $unit = self::unitNota($nota->detail);
+            if (! $unit['frame'] && ! $unit['lensa']) {
                 throw new RuntimeException("Nota {$nota->nomor_nota} tidak berisi frame atau lensa, jadi tidak bisa dibuatkan pesanan.");
             }
-            if ($frame->count() > 1 || $frame->sum('jumlah') > 1) {
-                throw new RuntimeException('Pesanan hanya bisa dibuat untuk nota yang berisi satu frame.');
-            }
-            // Boleh lebih dari satu baris lensa (mis. -1 dan -2), asal total maksimal 2 biji (kanan dan kiri)
-            if ($lensa->sum('jumlah') > 2) {
-                throw new RuntimeException('Pesanan hanya bisa dibuat untuk nota yang berisi lensa maksimal 2 biji (mata kanan dan kiri).');
-            }
 
-            $jumlahLensa = (int) $lensa->sum('jumlah');
+            $petaFrame = collect($unit['frame'])->keyBy('key');
+            $petaLensa = collect($unit['lensa'])->keyBy('key');
 
-            // Data refraksi hanya acuan, tapi harus milik pelanggan di nota
-            $refraksiId = self::bersih($data['refraksi_id'] ?? null);
-            if ($refraksiId !== null) {
-                $milikPelanggan = Refraksi::where('id', $refraksiId)->where('customer_id', $nota->customer_id)->exists();
-                if (! $milikPelanggan) {
-                    throw new RuntimeException('Data refraksi yang dipilih bukan milik pelanggan di nota ini.');
-                }
+            $kotak = array_values($data['kacamata'] ?? []);
+            if (! $kotak) {
+                throw new RuntimeException('Minimal satu kacamata harus diisi.');
+            }
+            if (count($kotak) > $unit['maks']) {
+                throw new RuntimeException("Nota ini hanya bisa dibuatkan maksimal {$unit['maks']} kacamata.");
             }
 
-            $ukuran = [];
-            foreach (self::SISI as $s) {
-                foreach (self::KOLOM_UKURAN as $k) {
-                    $ukuran["{$s}_{$k}"] = self::bersih($data["{$s}_{$k}"] ?? null);
-                }
-            }
-            $ukuran['pd_total'] = self::bersih($data['pd_total'] ?? null);
+            $frameDipakai = [];
+            $lensaDipakai = [];
+            $itemBaru     = [];
 
-            // ===== Mode nota: lensa untuk tiap mata dipilih dari unit lensa pada nota =====
-            $petaUnit = collect(self::unitLensa($lensa))->keyBy('key');
-            $dipakai  = [
-                'od' => self::bersih($data['unit_od'] ?? null),
-                'os' => self::bersih($data['unit_os'] ?? null),
-            ];
-            $modeNota = $dipakai['od'] !== null || $dipakai['os'] !== null;
+            foreach ($kotak as $i => $k) {
+                $no = $i + 1;
 
-            if ($jumlahLensa > 0 && $lensa->count() > 1 && ! $modeNota) {
-                throw new RuntimeException('Nota ini berisi lebih dari satu baris lensa. Pilih "Ambil dari nota pembelian" untuk menentukan lensa mata kanan dan kiri.');
-            }
+                $kunciFrame = self::bersih($k['frame_unit'] ?? null);
+                $kunciLensa = [
+                    'od' => self::bersih($k['unit_od'] ?? null),
+                    'os' => self::bersih($k['unit_os'] ?? null),
+                ];
 
-            $detailMata = ['od' => null, 'os' => null];
-
-            if ($modeNota) {
-                if ($jumlahLensa === 0) {
-                    throw new RuntimeException('Nota ini tidak berisi lensa dari toko, jadi lensa per mata tidak bisa dipilih dari nota.');
-                }
-                if ($dipakai['od'] !== null && $dipakai['od'] === $dipakai['os']) {
-                    throw new RuntimeException('Lensa mata kanan dan mata kiri tidak boleh unit yang sama.');
-                }
-
-                foreach ($dipakai as $s => $kunci) {
-                    if ($kunci !== null && ! $petaUnit->has($kunci)) {
-                        throw new RuntimeException('Lensa yang dipilih tidak berasal dari nota ini.');
+                // ---- Frame ----
+                $frameDetail = null;
+                $frameNo     = null;
+                if ($kunciFrame !== null) {
+                    if (! $petaFrame->has($kunciFrame)) {
+                        throw new RuntimeException("Kacamata {$no}: frame yang dipilih tidak berasal dari nota ini.");
                     }
+                    if (in_array($kunciFrame, $frameDipakai, true)) {
+                        throw new RuntimeException("Kacamata {$no}: frame yang sama sudah dipakai kacamata lain.");
+                    }
+                    $frameDipakai[] = $kunciFrame;
+                    $frameDetail    = $petaFrame[$kunciFrame]['detail_id'];
+                    $frameNo        = $petaFrame[$kunciFrame]['no'];
                 }
 
-                if (count(array_filter($dipakai)) !== $jumlahLensa) {
-                    throw new RuntimeException(
-                        $jumlahLensa === 1
-                            ? 'Lensa berjumlah 1 biji, jadi pilih lensa untuk satu mata saja (kanan atau kiri).'
-                            : 'Lensa berjumlah 2 biji, jadi lensa mata kanan (OD) dan mata kiri (OS) harus dipilih.'
-                    );
-                }
-
-                foreach ($dipakai as $s => $kunci) {
+                // ---- Lensa ----
+                foreach ($kunciLensa as $kunci) {
                     if ($kunci === null) {
-                        // Mata yang tidak memakai lensa: ukuran dikosongkan
-                        $ukuran["{$s}_sphere"]   = null;
-                        $ukuran["{$s}_cylinder"] = null;
                         continue;
                     }
-
-                    $unit = $petaUnit[$kunci];
-                    $detailMata[$s] = $unit['detail_id'];
-
-                    // Lensa yang ukurannya sudah tercatat: SPH/CYL mengikuti data lensa, bukan kiriman form
-                    if ($unit['sph'] !== null) {
-                        $ukuran["{$s}_sphere"]   = $unit['sph'];
-                        $ukuran["{$s}_cylinder"] = $unit['cyl'];
+                    if (! $petaLensa->has($kunci)) {
+                        throw new RuntimeException("Kacamata {$no}: lensa yang dipilih tidak berasal dari nota ini.");
                     }
+                    if (in_array($kunci, $lensaDipakai, true)) {
+                        throw new RuntimeException("Kacamata {$no}: lensa yang sama sudah dipakai di kacamata atau mata lain.");
+                    }
+                    $lensaDipakai[] = $kunci;
+                }
 
-                    // Lensa custom: AXIS dan ADD juga sudah tercatat di nota
-                    if ($unit['custom']) {
-                        $ukuran["{$s}_axis"] = $unit['axis'];
-                        $ukuran["{$s}_add"]  = $unit['add'];
+                $jumlahLensa = count(array_filter($kunciLensa, fn ($v) => $v !== null));
+                if ($kunciFrame === null && $jumlahLensa === 0) {
+                    throw new RuntimeException("Kacamata {$no}: pilih minimal frame atau lensa dari nota.");
+                }
+
+                // ---- Refraksi: hanya acuan, tapi harus milik pelanggan di nota ----
+                $refraksiId = self::bersih($k['refraksi_id'] ?? null);
+                if ($refraksiId !== null) {
+                    $milik = Refraksi::where('id', $refraksiId)->where('customer_id', $nota->customer_id)->exists();
+                    if (! $milik) {
+                        throw new RuntimeException("Kacamata {$no}: data refraksi yang dipilih bukan milik pelanggan di nota ini.");
                     }
                 }
-            }
 
-            // Lensa dari toko: ukuran wajib sesuai jumlah biji. Lensa lama: ukuran boleh kosong.
-            if ($jumlahLensa > 0) {
-                $sisiTerisi = collect(self::SISI)->filter(
-                    fn ($s) => $ukuran["{$s}_sphere"] !== null || $ukuran["{$s}_cylinder"] !== null
-                )->count();
-
-                if ($sisiTerisi !== $jumlahLensa) {
-                    throw new RuntimeException(
-                        $jumlahLensa === 1
-                            ? 'Lensa berjumlah 1 biji, jadi ukuran diisi untuk satu sisi mata saja (kanan atau kiri).'
-                            : 'Lensa berjumlah 2 biji, jadi ukuran mata kanan (OD) dan mata kiri (OS) harus diisi.'
-                    );
+                // ---- Ukuran ----
+                $ukuran = [];
+                foreach (self::SISI as $s) {
+                    foreach (self::KOLOM_UKURAN as $kol) {
+                        $ukuran["{$s}_{$kol}"] = self::bersih($k["{$s}_{$kol}"] ?? null);
+                    }
                 }
+                $ukuran['pd_total'] = self::bersih($k['pd_total'] ?? null);
+
+                $detailMata = ['od' => null, 'os' => null];
+                $noMata     = ['od' => null, 'os' => null];
+
+                if ($jumlahLensa > 0) {
+                    foreach (self::SISI as $s) {
+                        $kunci = $kunciLensa[$s];
+
+                        // if ($kunci === null) {
+                        //     // Mata yang tidak memakai lensa dari nota: SPH/CYL dikosongkan
+                        //     $ukuran["{$s}_sphere"]   = null;
+                        //     $ukuran["{$s}_cylinder"] = null;
+                        //     continue;
+                        // }
+                        if ($kunci === null) {
+                            // Mata ini memakai lensa lama pelanggan: ukuran dari form dipakai apa adanya
+                            continue;
+                        }
+
+                        $u = $petaLensa[$kunci];
+                        $detailMata[$s] = $u['detail_id'];
+                        $noMata[$s]     = $u['no'];
+
+                        // Ukuran lensa yang sudah tercatat: SPH/CYL mengikuti data lensa, bukan kiriman form
+                        if ($u['sph'] !== null) {
+                            $ukuran["{$s}_sphere"]   = $u['sph'];
+                            $ukuran["{$s}_cylinder"] = $u['cyl'];
+                        }
+                        // Lensa custom: AXIS dan ADD juga sudah tercatat di nota
+                        if ($u['custom']) {
+                            $ukuran["{$s}_axis"] = $u['axis'];
+                            $ukuran["{$s}_add"]  = $u['add'];
+                        }
+
+                        if ($ukuran["{$s}_sphere"] === null && $ukuran["{$s}_cylinder"] === null) {
+                            $mata = $s === 'od' ? 'mata kanan (OD)' : 'mata kiri (OS)';
+                            throw new RuntimeException("Kacamata {$no}: ukuran lensa {$mata} belum diisi.");
+                        }
+                    }
+                }
+
+                $itemBaru[] = array_merge($ukuran, [
+                    'urutan'             => $no,
+                    'frame_detail_id'    => $frameDetail,
+                    'frame_no'           => $frameNo,
+                    'lensa_od_detail_id' => $detailMata['od'],
+                    'lensa_od_no'        => $noMata['od'],
+                    'lensa_os_detail_id' => $detailMata['os'],
+                    'lensa_os_no'        => $noMata['os'],
+                    'refraksi_id'        => $refraksiId,
+                    'status'             => 'menunggu',
+                ]);
             }
 
             $urut  = PesananKacamata::whereDate('created_at', $waktu->toDateString())->count() + 1;
             $nomor = 'ORD-' . $waktu->format('dmY') . '-' . $urut;
 
-            return PesananKacamata::create(array_merge($ukuran, [
-                'nomor_pesanan'      => $nomor,
-                'penjualan_id'       => $nota->id,
-                'customer_id'        => $nota->customer_id,
-                'refraksi_id'        => $refraksiId,
-                'frame_id'           => $frame->first()?->barang_id,
-                'lensa_id'           => $lensa->first()?->barang_id,
-                'jumlah_lensa'       => $jumlahLensa,
-                'lensa_od_detail_id' => $detailMata['od'],
-                'lensa_os_detail_id' => $detailMata['os'],
-                'dibuat_oleh'        => $userId,
-                'status'             => 'menunggu',
-                'estimasi_selesai'   => self::bersih($data['estimasi_selesai'] ?? null),
-                'keterangan'         => self::bersih($data['keterangan'] ?? null),
-                'created_at'         => $waktu,
-                'updated_at'         => $waktu,
-            ]));
+            $pesanan = PesananKacamata::create([
+                'nomor_pesanan'    => $nomor,
+                'penjualan_id'     => $nota->id,
+                'customer_id'      => $nota->customer_id,
+                'dibuat_oleh'      => $userId,
+                'status'           => 'menunggu',
+                'estimasi_selesai' => self::bersih($data['estimasi_selesai'] ?? null),
+                'keterangan'       => self::bersih($data['keterangan'] ?? null),
+                'jumlah_lensa'     => count($lensaDipakai),   // kolom lama, dipertahankan agar tidak error
+                'created_at'       => $waktu,
+                'updated_at'       => $waktu,
+            ]);
+
+            foreach ($itemBaru as $baris) {
+                $pesanan->items()->create($baris);
+            }
+
+            return $pesanan;
         });
     }
 }

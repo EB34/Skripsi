@@ -52,7 +52,13 @@ class DashboardController extends Controller
                 ->get(),
 
             'antrean' => PesananKacamata::aktif()
-                ->with(['customer', 'frame', 'lensa', 'petugas'])
+                ->with([
+                        'customer',
+                        'items.frameDetail.barang',
+                        'items.lensaOd.barang',
+                        'items.lensaOs.barang',
+                        'items.petugas',
+                    ])
                 ->orderByRaw("FIELD(status, 'siap_diambil', 'dikerjakan', 'menunggu')")
                 ->orderBy('id')
                 ->limit(6)

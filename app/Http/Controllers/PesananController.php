@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Customer;
 use App\Models\Penjualan;
 use App\Models\PesananKacamata;
+use App\Models\PesananKacamataItem;
 use App\Services\NotifikasiService;
 use App\Services\PesananService;
 use App\Services\StokPesananService;
@@ -27,8 +28,9 @@ class PesananController extends Controller
         }
 
         $query = PesananKacamata::with([
-            'customer', 'refraksi', 'frame', 'lensa', 'petugas', 'pencatat',
-            'lensaOd.barang', 'lensaOs.barang',
+            'customer', 'pencatat', 'pembatal',
+            'items.frameDetail.barang', 'items.lensaOd.barang', 'items.lensaOs.barang',
+            'items.refraksi', 'items.petugas',
             'penjualan' => fn ($q) => $q->withSum('pembayaran', 'jumlah'),
         ]);
 
@@ -56,7 +58,12 @@ class PesananController extends Controller
             $query->where('status', $status);
         }
 
-        $pesanan = $query->latest('id')->paginate(15)->withQueryString();
+        // $pesanan = $query->latest('id')->paginate(15)->withQueryString();
+        $pesanan = $query
+            ->orderByRaw("FIELD(status, 'dikerjakan', 'menunggu', 'siap_diambil', 'batal', 'selesai')")
+            ->orderByDesc('id')   // di dalam status yang sama, yang terbaru di atas
+            ->paginate(15)
+            ->withQueryString();
 
         // Kartu statistik selalu menghitung semua pesanan (tidak ikut filter)
         $hitung = PesananKacamata::select('status', DB::raw('count(*) as total'))
@@ -85,11 +92,10 @@ class PesananController extends Controller
             ->whereIn('id', $notaTersedia->pluck('customer_id')->unique())
             ->get();
 
-        // Unit lensa per biji untuk tiap nota (pilihan lensa mata kanan/kiri di modal)
+        // Unit frame dan lensa per biji untuk tiap nota + batas jumlah kacamata
         $unitPerNota = [];
         foreach ($notaTersedia as $n) {
-            $lensaNota = $n->detail->filter(fn ($d) => strtolower((string) $d->barang->jenis) === 'lensa');
-            $unitPerNota[$n->id] = PesananService::unitLensa($lensaNota);
+            $unitPerNota[$n->id] = PesananService::unitNota($n->detail);
         }
 
         return view('pesanan.index', [
@@ -103,13 +109,14 @@ class PesananController extends Controller
         ]);
     }
 
-    /** Tombol "Buat Pesanan Baru": pesanan dibuat dari nota yang sudah ada. */
+    /** Tombol "Buat Pesanan Baru": pesanan (satu atau lebih kacamata) dibuat dari nota yang sudah ada. */
     public function store(Request $request, PesananService $layanan)
     {
         $data = $request->validate(array_merge([
             'penjualan_id' => ['required', 'exists:penjualan,id'],
         ], PesananService::aturan()), [
             'penjualan_id.required' => 'Nota belum dipilih.',
+            'pesanan.kacamata.required' => 'Minimal satu kacamata harus diisi.',
         ], PesananService::namaAtribut());
 
         $nota = Penjualan::findOrFail($data['penjualan_id']);
@@ -125,77 +132,99 @@ class PesananController extends Controller
     }
 
     /**
-     * Self-assignment: petugas mengambil pesanan dengan akunnya sendiri.
-     * Status berubah menjadi "dikerjakan" dan pengerjaan tercatat atas nama petugas itu.
+     * Self-assignment per kacamata: petugas mengambil SATU kacamata dengan akunnya sendiri.
+     * Petugas berbeda boleh mengerjakan kacamata berbeda pada pesanan yang sama.
      */
-    public function ambil(PesananKacamata $pesanan)
+    public function ambil(PesananKacamataItem $item)
     {
-        try {
-            DB::transaction(function () use ($pesanan) {
-                // Kunci baris supaya dua petugas yang menekan tombol bersamaan tidak sama-sama berhasil
-                $p = PesananKacamata::lockForUpdate()->findOrFail($pesanan->id);
+        $nomor = null;
 
-                if ($p->status !== 'menunggu' || $p->petugas_id !== null) {
-                    throw new RuntimeException("Pesanan {$p->nomor_pesanan} sudah diambil petugas lain atau tidak lagi menunggu.");
+        try {
+            DB::transaction(function () use ($item, &$nomor) {
+                // Header dikunci dulu (urutan kunci selalu header -> item), lalu item
+                $p = PesananKacamata::lockForUpdate()->findOrFail($item->pesanan_id);
+                $i = PesananKacamataItem::lockForUpdate()->findOrFail($item->id);
+                $nomor = $p->nomor_pesanan;
+
+                if (! in_array($p->status, ['menunggu', 'dikerjakan'], true)) {
+                    throw new RuntimeException("Pesanan {$p->nomor_pesanan} sudah tidak bisa dikerjakan.");
+                }
+                if ($i->status !== 'menunggu' || $i->petugas_id !== null) {
+                    throw new RuntimeException("Kacamata {$i->urutan} pada {$p->nomor_pesanan} sudah diambil petugas lain.");
                 }
 
-                $p->update([
+                $i->update([
                     'petugas_id'      => Auth::id(),
                     'status'          => 'dikerjakan',
                     'dikerjakan_pada' => now(),
                 ]);
+
+                $p->sinkronStatus();
             });
         } catch (RuntimeException $e) {
             return back()->with('error', $e->getMessage());
         }
 
-        return back()->with('success', "Pesanan {$pesanan->nomor_pesanan} kini Anda kerjakan.");
+        return back()->with('success', "Kacamata {$item->urutan} pada pesanan {$nomor} kini Anda kerjakan.");
     }
 
     /**
-     * Dikerjakan -> Siap Diambil. Hanya petugas yang mengerjakan (atau Owner).
-     * Status "Selesai" tidak lewat sini, tetapi lewat selesaikan() karena disertai pelunasan.
-     *
-     * Notifikasi WhatsApp dikirim SETELAH transaksi database selesai, supaya:
-     * (1) kunci baris tidak tertahan selama menunggu gateway, dan
-     * (2) kegagalan WhatsApp tidak membatalkan perubahan status.
+     * Dikerjakan -> Siap Diambil untuk SATU kacamata. Hanya petugas yang mengerjakan (atau Owner).
+     * WhatsApp dikirim sekali, ketika kacamata TERAKHIR menjadi Siap Diambil, dan SETELAH transaksi database selesai,
+     * supaya kunci baris tidak tertahan dan kegagalan WhatsApp tidak membatalkan perubahan status.
      */
-    public function ubahStatus(Request $request, PesananKacamata $pesanan, NotifikasiService $notifikasi)
+    public function ubahStatus(Request $request, PesananKacamataItem $item, NotifikasiService $notifikasi)
     {
         if ($request->input('status') !== 'siap_diambil') {
             return back()->with('error', 'Perubahan status tidak valid.');
         }
 
+        $semuaSiap = false;
+        $nomor     = null;
+        $idPesanan = null;
+
         try {
-            DB::transaction(function () use ($pesanan) {
-                $p = PesananKacamata::lockForUpdate()->findOrFail($pesanan->id);
+            DB::transaction(function () use ($item, &$semuaSiap, &$nomor, &$idPesanan) {
+                $p = PesananKacamata::lockForUpdate()->findOrFail($item->pesanan_id);
+                $i = PesananKacamataItem::lockForUpdate()->findOrFail($item->id);
 
                 /** @var \App\Models\User $user */
-                $user = Auth::user();   // komentar @var di atas supaya editor mengenali isOwner()
+                $user = Auth::user();
 
-                if ($p->status !== 'dikerjakan') {
-                    throw new RuntimeException('Hanya pesanan yang sedang dikerjakan yang bisa diubah menjadi Siap Diambil.');
+                if (in_array($p->status, ['selesai', 'batal'], true)) {
+                    throw new RuntimeException("Pesanan {$p->nomor_pesanan} sudah " . strtolower(PesananKacamata::STATUS[$p->status]) . '.');
                 }
-                if ((int) $p->petugas_id !== (int) $user->id && ! $user->isOwner()) {
-                    throw new RuntimeException('Pesanan ini sedang dikerjakan petugas lain.');
+                if ($i->status !== 'dikerjakan') {
+                    throw new RuntimeException('Hanya kacamata yang sedang dikerjakan yang bisa diubah menjadi Siap Diambil.');
+                }
+                if ((int) $i->petugas_id !== (int) $user->id && ! $user->isOwner()) {
+                    throw new RuntimeException('Kacamata ini sedang dikerjakan petugas lain.');
                 }
 
-                $p->update(['status' => 'siap_diambil', 'siap_diambil_pada' => now()]);
+                $i->update(['status' => 'siap_diambil', 'siap_diambil_pada' => now()]);
+
+                $semuaSiap = $p->sinkronStatus();   // true hanya kalau ini kacamata terakhir
+                $nomor     = $p->nomor_pesanan;
+                $idPesanan = $p->id;
             });
         } catch (RuntimeException $e) {
             return back()->with('error', $e->getMessage());
         }
 
-        $pesan = "Pesanan {$pesanan->nomor_pesanan} diubah menjadi Siap Diambil.";
+        $pesan = "Kacamata {$item->urutan} pada pesanan {$nomor} diubah menjadi Siap Diambil.";
+
+        if (! $semuaSiap) {
+            return back()->with('success', $pesan . ' Notifikasi WhatsApp dikirim setelah semua kacamata siap.');
+        }
 
         // Status sudah tersimpan. Apa pun yang terjadi pada notifikasi tidak boleh membatalkannya.
         try {
-            $log = $notifikasi->kirimSiapDiambil(PesananKacamata::findOrFail($pesanan->id));
+            $log = $notifikasi->kirimSiapDiambil(PesananKacamata::findOrFail($idPesanan));
 
             if ($log) {
                 $pesan .= $log->status === 'terkirim'
-                    ? ' Notifikasi WhatsApp terkirim ke pelanggan.'
-                    : ' Notifikasi WhatsApp belum terkirim (status: ' . $log->status . '), lihat Log Notifikasi.';
+                    ? ' Semua kacamata siap, notifikasi WhatsApp terkirim ke pelanggan.'
+                    : ' Semua kacamata siap, tetapi notifikasi WhatsApp belum terkirim (status: ' . $log->status . '), lihat Log Notifikasi.';
             }
         } catch (Throwable $e) {
             report($e);
@@ -207,7 +236,7 @@ class PesananController extends Controller
 
     /**
      * Pelanggan mengambil barang: sisa pembayaran dilunasi saat itu juga, lalu pesanan dan nota selesai.
-     * Semua dalam satu transaksi database.
+     * Hanya untuk pesanan yang SEMUA kacamatanya siap (status header "siap_diambil").
      */
     public function selesaikan(Request $request, PesananKacamata $pesanan)
     {
@@ -227,7 +256,7 @@ class PesananController extends Controller
                 $p = PesananKacamata::lockForUpdate()->findOrFail($pesanan->id);
 
                 if ($p->status !== 'siap_diambil') {
-                    throw new RuntimeException('Hanya pesanan yang siap diambil yang bisa diselesaikan.');
+                    throw new RuntimeException('Hanya pesanan yang semua kacamatanya siap diambil yang bisa diselesaikan.');
                 }
 
                 $nota    = Penjualan::lockForUpdate()->findOrFail($p->penjualan_id);
@@ -280,8 +309,8 @@ class PesananController extends Controller
     }
 
     /**
-     * Pembatalan pesanan yang masih berstatus DP: DP hangus (tidak dikembalikan), nota ikut berstatus batal.
-     * Lensa tidak dikembalikan ke stok. Frame boleh dikembalikan ke stok kalau petugas mencentangnya.
+     * Pembatalan pesanan yang masih berstatus DP: DP hangus, nota ikut batal, lensa tidak kembali ke stok.
+     * Frame toko yang dipakai di kacamata-kacamata pesanan ini boleh dikembalikan ke stok kalau dicentang.
      */
     public function batalkan(Request $request, PesananKacamata $pesanan, StokPesananService $stok)
     {
@@ -316,35 +345,41 @@ class PesananController extends Controller
                 }
 
                 if ($kembalikan) {
-                    if (! $p->frame_id) {
+                    // Frame toko yang dipakai kacamata pada pesanan ini, dikelompokkan per baris nota
+                    $grup = $p->items()->whereNotNull('frame_detail_id')->get()->groupBy('frame_detail_id');
+
+                    if ($grup->isEmpty()) {
                         throw new RuntimeException('Pesanan ini memakai frame bawaan pelanggan, jadi tidak ada frame toko yang bisa dikembalikan ke stok.');
                     }
 
-                    $baris = $nota->detail()->where('barang_id', $p->frame_id)->lockForUpdate()->first();
-                    if (! $baris) {
-                        throw new RuntimeException('Baris frame pada nota tidak ditemukan.');
+                    foreach ($grup as $detailId => $daftarItem) {
+                        $qty   = $daftarItem->count();
+                        $baris = $nota->detail()->whereKey($detailId)->lockForUpdate()->first();
+                        if (! $baris) {
+                            throw new RuntimeException('Baris frame pada nota tidak ditemukan.');
+                        }
+
+                        $bisaKembali = (int) $baris->jumlah - (int) $baris->jumlah_kembali;
+                        if ($bisaKembali < $qty) {
+                            throw new RuntimeException('Frame pada nota ini sudah pernah dikembalikan ke stok.');
+                        }
+
+                        // Harga beli batch baru = HPP rata-rata per unit saat frame dijual
+                        $hppPerUnit = $baris->jumlah > 0 ? round((float) $baris->hpp / (int) $baris->jumlah, 2) : 0.0;
+
+                        $stok->kembalikanKeStok(
+                            (int) $baris->barang_id,
+                            $qty,
+                            $hppPerUnit,
+                            'penjualan',
+                            $nota->id,
+                            "Frame dikembalikan ke stok, pesanan {$p->nomor_pesanan} dibatalkan",
+                            Auth::id()
+                        );
+
+                        $baris->increment('jumlah_kembali', $qty);
+                        $frameBalik = true;
                     }
-
-                    $bisaKembali = (int) $baris->jumlah - (int) $baris->jumlah_kembali;
-                    if ($bisaKembali < 1) {
-                        throw new RuntimeException('Frame pada nota ini sudah pernah dikembalikan ke stok.');
-                    }
-
-                    // Harga beli batch baru = HPP rata-rata per unit saat frame dijual
-                    $hppPerUnit = $baris->jumlah > 0 ? round((float) $baris->hpp / (int) $baris->jumlah, 2) : 0.0;
-
-                    $stok->kembalikanKeStok(
-                        (int) $baris->barang_id,
-                        $bisaKembali,
-                        $hppPerUnit,
-                        'penjualan',
-                        $nota->id,
-                        "Frame dikembalikan ke stok, pesanan {$p->nomor_pesanan} dibatalkan",
-                        Auth::id()
-                    );
-
-                    $baris->increment('jumlah_kembali', $bisaKembali);
-                    $frameBalik = true;
                 }
 
                 $p->update([

@@ -37,10 +37,13 @@
         border-left: 1px solid #cfcfcf; border-top: 1px solid #cfcfcf;
     }
     .tabel-pesanan th:first-child, .tabel-pesanan td:first-child { border-left: 0; }
+    /* Baris kacamata ke-2 dan seterusnya dalam satu pesanan: garis atas lebih tipis */
+    .tabel-pesanan tr.lanjutan td { border-top: 1px dashed #d9d9d9; }
 
     .no-order { color: #1b6b2f; font-weight: 700; }
     .tgl-kecil { font-size: .68rem; color: #666; }
     .estimasi { color: #c0392b; font-size: .7rem; }
+    .judul-kacamata { font-size: .7rem; font-weight: 700; color: #3d6f8a; margin-bottom: 4px; }
 
     .tag-frame, .tag-lensa {
         display: inline-block; font-size: .62rem; border-radius: 4px; padding: 0 6px; margin-bottom: 2px;
@@ -157,7 +160,7 @@
     </div>
 </form>
 
-{{-- ===== Tabel pesanan ===== --}}
+{{-- ===== Tabel pesanan: satu baris per kacamata, kolom pesanan memakai rowspan ===== --}}
 <div class="tabel-pesanan-wrap">
     <table class="tabel-pesanan">
         <thead>
@@ -174,189 +177,214 @@
         <tbody>
         @forelse ($pesanan as $p)
             @php
-                $nota    = $p->penjualan;
-                $dibayar = $nota->total_dibayar;
-                $sisa    = $nota->sisa_bayar;
+                $nota     = $p->penjualan;
+                $dibayar  = $nota->total_dibayar;
+                $sisa     = $nota->sisa_bayar;
+                $items    = $p->items;
+                $jmlItem  = max($items->count(), 1);
+                $tutup    = in_array($p->status, ['selesai', 'batal'], true);
+                $bisaBatal = ! $tutup && $sisa > 0;
 
-                // Ukuran milik pesanan sendiri (boleh berbeda dari refraksi)
-                $ada = [];
-                foreach (['od', 'os'] as $s) {
-                    $ada[$s] = $p->{$s . '_sphere'} !== null || $p->{$s . '_cylinder'} !== null || $p->{$s . '_axis'} !== null;
-                }
-                $punyaUkuran = $ada['od'] || $ada['os'];
-
-                // Lensa per mata (hanya ada kalau pesanan dibuat dengan mode "dari nota")
-                $lensaPerMata = [];
-                if ($p->lensaOd) { $lensaPerMata[] = 'OD: ' . $namaLensaMata($p->lensaOd); }
-                if ($p->lensaOs) { $lensaPerMata[] = 'OS: ' . $namaLensaMata($p->lensaOs); }
-
-                if (! $p->lensa_id) {
-                    $teksLensa = 'Lensa lama milik pelanggan';
-                } else {
-                    $teksLensa = $lensaPerMata ? implode(' · ', $lensaPerMata) : null;
-                }
-
-                $resep = [
-                    'sumber' => $p->refraksi
-                        ? 'acuan refraksi ' . $p->refraksi->tanggal_periksa->format('d/m/Y')
-                        : 'diinput manual',
-                    'lensa'  => $teksLensa,
-                    'pd'     => $num($p->pd_total),
-                    'od'     => ['sph' => $fmt($p->od_sphere), 'cyl' => $fmt($p->od_cylinder), 'axis' => $p->od_axis ?? '-', 'add' => $num($p->od_add), 'pd' => $num($p->od_mono_pd)],
-                    'os'     => ['sph' => $fmt($p->os_sphere), 'cyl' => $fmt($p->os_cylinder), 'axis' => $p->os_axis ?? '-', 'add' => $num($p->os_add), 'pd' => $num($p->os_mono_pd)],
-                ];
-
-                $bolehKerja = (int) $p->petugas_id === (int) $userLogin->id || $isOwner;
-                $bisaBatal  = in_array($p->status, ['menunggu', 'dikerjakan', 'siap_diambil'], true) && $sisa > 0;
+                // Nama semua frame toko pada pesanan ini (untuk popup batal)
+                $namaFrameBatal = $items
+                    ->map(fn ($i) => $namaBarang($i->frameDetail?->barang))
+                    ->filter()
+                    ->implode(', ');
             @endphp
-            <tr>
-                {{-- No order, tanggal, estimasi --}}
-                <td>
-                    <div class="no-order mono">{{ $p->nomor_pesanan }}</div>
-                    <div class="tgl-kecil">{{ $p->created_at->translatedFormat('d M Y') }}</div>
-                    @if ($p->estimasi_selesai && ! in_array($p->status, ['selesai', 'batal'], true))
-                        <div class="estimasi"><i class="bi bi-clock"></i> Est: {{ $p->estimasi_selesai->translatedFormat('d M Y') }}</div>
-                    @endif
-                </td>
 
-                {{-- Pelanggan --}}
-                <td class="text-center">
-                    <div class="fw-bold">{{ $p->customer->nama }}</div>
-                    <div class="mono">{{ $p->customer->nomor_wa }}</div>
-                </td>
+            @foreach ($items as $it)
+                @php
+                    // Ukuran milik kacamata sendiri (boleh berbeda dari refraksi)
+                    $ada = [];
+                    foreach (['od', 'os'] as $s) {
+                        $ada[$s] = $it->{$s . '_sphere'} !== null || $it->{$s . '_cylinder'} !== null || $it->{$s . '_axis'} !== null;
+                    }
+                    $punyaUkuran = $ada['od'] || $ada['os'];
 
-                {{-- Frame dan lensa --}}
-                <td>
-                    <span class="tag-frame">Frame :</span>
-                    <div class="mb-1">{{ $namaBarang($p->frame) ?? 'Bawaan pelanggan' }}</div>
-                    <span class="tag-lensa">Lensa :</span>
-                    <div>
-                        @if ($p->lensa && $lensaPerMata)
-                            @foreach ([['OD', $p->lensaOd], ['OS', $p->lensaOs]] as [$mata, $det])
-                                @if ($det)
-                                    <div>{{ $mata }}: {{ $namaLensaMata($det) }}</div>
-                                @endif
-                            @endforeach
-                        @elseif ($p->lensa)
-                            {{ $namaBarang($p->lensa) }} <span class="tgl-kecil">x {{ $p->jumlah_lensa }} biji</span>
-                        @else
-                            Lensa lama pelanggan
-                        @endif
-                    </div>
-                </td>
+                    // Lensa per mata
+                    $lensaPerMata = [];
+                    if ($it->lensaOd) { $lensaPerMata[] = 'OD: ' . $namaLensaMata($it->lensaOd); }
+                    if ($it->lensaOs) { $lensaPerMata[] = 'OS: ' . $namaLensaMata($it->lensaOs); }
 
-                {{-- Resep --}}
-                <td>
-                    <div class="resep-box">
-                        @if ($punyaUkuran)
-                            @foreach (['od' => ['R', '(OD):'], 'os' => ['L', '(OS):']] as $sisi => [$huruf, $kode])
-                                @if ($ada[$sisi])
-                                    <div class="resep-baris">
-                                        <span class="sisi">{{ $huruf }}<br>{{ $kode }}</span>
-                                        <span class="mono">SPH {{ $resep[$sisi]['sph'] }} | C {{ $resep[$sisi]['cyl'] }} | A {{ $resep[$sisi]['axis'] }}</span>
-                                    </div>
-                                @endif
-                            @endforeach
-                        @else
-                            <div class="resep-kosong">{{ $p->lensa_id ? 'Ukuran belum diisi' : 'Lensa lama, tanpa ukuran' }}</div>
-                        @endif
-                        <div class="resep-foot">
-                            <span>PD : {{ $resep['pd'] }}</span>
-                            <a data-resep="{{ json_encode($resep) }}" onclick="bukaDetailResep(this)">Detail</a>
-                        </div>
-                    </div>
-                </td>
+                    $resep = [
+                        'sumber' => $it->refraksi
+                            ? 'acuan refraksi ' . $it->refraksi->tanggal_periksa->format('d/m/Y')
+                            : 'diinput manual',
+                        'lensa'  => $lensaPerMata ? implode(' · ', $lensaPerMata) : 'Lensa lama milik pelanggan',
+                        'pd'     => $num($it->pd_total),
+                        'od'     => ['sph' => $fmt($it->od_sphere), 'cyl' => $fmt($it->od_cylinder), 'axis' => $it->od_axis ?? '-', 'add' => $num($it->od_add), 'pd' => $num($it->od_mono_pd)],
+                        'os'     => ['sph' => $fmt($it->os_sphere), 'cyl' => $fmt($it->os_cylinder), 'axis' => $it->os_axis ?? '-', 'add' => $num($it->os_add), 'pd' => $num($it->os_mono_pd)],
+                    ];
 
-                {{-- Status dan aksi --}}
-                <td class="text-center">
-                    @if ($p->status === 'menunggu')
-                        <span class="pill-status st-menunggu">Menunggu Pengerjaan</span>
-                        <form action="{{ route('pesanan.ambil', $p) }}" method="POST"
-                              onsubmit="return confirm('Ambil pesanan {{ $p->nomor_pesanan }} untuk Anda kerjakan?')">
-                            @csrf
-                            <button type="submit" class="btn-ambil">Ambil Pesanan</button>
-                        </form>
+                    $bolehKerja = (int) $it->petugas_id === (int) $userLogin->id || $isOwner;
+                @endphp
 
-                    @elseif ($p->status === 'dikerjakan' && $bolehKerja)
-                        <form action="{{ route('pesanan.status', $p) }}" method="POST">
-                            @csrf @method('PATCH')
-                            <select name="status" class="select-status st-dikerjakan" data-awal="dikerjakan" onchange="ubahStatus(this)">
-                                <option value="dikerjakan" selected disabled>Sedang Dikerjakan</option>
-                                <option value="siap_diambil">Siap Diambil</option>
-                            </select>
-                        </form>
+                <tr class="{{ $loop->first ? '' : 'lanjutan' }}">
 
-                    @elseif ($p->status === 'siap_diambil')
-                        <span class="pill-status st-siap_diambil">Siap Diambil</span>
-                        @if ($isOwner)
-                            {{-- Hanya Owner yang boleh menyelesaikan dan menerima pelunasan --}}
-                            <button type="button" class="btn-selesai" data-bs-toggle="modal" data-bs-target="#modalSelesai"
-                                    data-action="{{ route('pesanan.selesai', $p) }}"
-                                    data-nomor="{{ $p->nomor_pesanan }}"
-                                    data-total="{{ (float) $nota->total }}"
-                                    data-dibayar="{{ $dibayar }}"
-                                    data-sisa="{{ $sisa }}">
-                                Selesai (diambil)
-                            </button>
-                        @else
-                            <div class="tgl-kecil mt-1">Pelunasan dan penyelesaian oleh Owner</div>
-                        @endif
-
-                    @else
-                        <span class="pill-status st-{{ $p->status }}">{{ $p->status_label }}</span>
-                        @if ($p->status === 'batal' && $p->alasan_batal)
-                            <div class="tgl-kecil mt-1">{{ $p->alasan_batal }}</div>
-                        @endif
-                    @endif
-
-                    @if ($bisaBatal)
-                        <button type="button" class="btn-batal" data-bs-toggle="modal" data-bs-target="#modalBatal"
-                                data-action="{{ route('pesanan.batal', $p) }}"
-                                data-nomor="{{ $p->nomor_pesanan }}"
-                                data-dibayar="{{ $dibayar }}"
-                                data-frame="{{ $p->frame_id ? $namaBarang($p->frame) : '' }}">
-                            Batalkan
-                        </button>
-                    @endif
-                </td>
-
-                {{-- Keterangan dan pembayaran --}}
-                <td class="text-center">
-                    <div>{{ $p->keterangan ?: '-' }}</div>
-                    <div class="tgl-kecil mt-1">
-                        @if ($isOwner)
-                            <a href="{{ route('penjualan.show', $nota) }}">{{ $nota->nomor_nota }}</a>
-                        @else
-                            <span class="mono">{{ $nota->nomor_nota }}</span>
-                        @endif
-                        @if ($p->status === 'batal')
-                            <div class="teks-hangus">DP hangus {{ $rp($dibayar) }}</div>
-                            @if ($p->frame_dikembalikan)
-                                <div>Frame dikembalikan ke stok</div>
+                    @if ($loop->first)
+                        {{-- No order, tanggal, estimasi --}}
+                        <td rowspan="{{ $jmlItem }}">
+                            <div class="no-order mono">{{ $p->nomor_pesanan }}</div>
+                            <div class="tgl-kecil">{{ $p->created_at->translatedFormat('d M Y') }}</div>
+                            @if ($p->estimasi_selesai && ! $tutup)
+                                <div class="estimasi"><i class="bi bi-clock"></i> Est: {{ $p->estimasi_selesai->translatedFormat('d M Y') }}</div>
                             @endif
-                        @elseif ($sisa > 0)
-                            <div class="teks-hangus">DP {{ $rp($dibayar) }}, sisa {{ $rp($sisa) }}</div>
-                        @else
-                            <div>Lunas</div>
-                        @endif
-                    </div>
-                </td>
+                        </td>
 
-                {{-- User --}}
-                <td class="text-center">
-                    @if ($p->petugas)
-                        <div>{{ $p->petugas->nama }}</div>
-                    @else
-                        <div class="text-muted">Belum diambil</div>
+                        {{-- Pelanggan --}}
+                        <td rowspan="{{ $jmlItem }}" class="text-center">
+                            <div class="fw-bold">{{ $p->customer->nama }}</div>
+                            <div class="mono">{{ $p->customer->nomor_wa }}</div>
+                        </td>
                     @endif
-                    @if ($p->pencatat)
-                        <div class="tgl-kecil">Dicatat: {{ $p->pencatat->nama }}</div>
+
+                    {{-- Frame dan lensa kacamata ini --}}
+                    <td>
+                        @if ($jmlItem > 1)
+                            <div class="judul-kacamata">Kacamata {{ $loop->iteration }}</div>
+                        @endif
+                        <span class="tag-frame">Frame :</span>
+                        <div class="mb-1">{{ $namaBarang($it->frameDetail?->barang) ?? 'Bawaan pelanggan' }}</div>
+                        <span class="tag-lensa">Lensa :</span>
+                        <div>
+                            @forelse ($lensaPerMata as $teksLensa)
+                                <div>{{ $teksLensa }}</div>
+                            @empty
+                                Lensa lama pelanggan
+                            @endforelse
+                        </div>
+                    </td>
+
+                    {{-- Resep --}}
+                    <td>
+                        <div class="resep-box">
+                            @if ($punyaUkuran)
+                                @foreach (['od' => ['R', '(OD):'], 'os' => ['L', '(OS):']] as $sisi => [$huruf, $kode])
+                                    @if ($ada[$sisi])
+                                        <div class="resep-baris">
+                                            <span class="sisi">{{ $huruf }}<br>{{ $kode }}</span>
+                                            <span class="mono">SPH {{ $resep[$sisi]['sph'] }} | C {{ $resep[$sisi]['cyl'] }} | A {{ $resep[$sisi]['axis'] }}</span>
+                                        </div>
+                                    @endif
+                                @endforeach
+                            @else
+                                <div class="resep-kosong">{{ ($it->lensa_od_detail_id || $it->lensa_os_detail_id) ? 'Ukuran belum diisi' : 'Lensa lama, tanpa ukuran' }}</div>
+                            @endif
+                            <div class="resep-foot">
+                                <span>PD : {{ $resep['pd'] }}</span>
+                                <a data-resep="{{ json_encode($resep) }}" onclick="bukaDetailResep(this)">Detail</a>
+                            </div>
+                        </div>
+                    </td>
+
+                    {{-- Status dan aksi kacamata ini --}}
+                    <td class="text-center">
+                        @if ($tutup)
+                            <span class="pill-status st-{{ $p->status }}">{{ $p->status_label }}</span>
+
+                        @elseif ($it->status === 'menunggu')
+                            @php
+                                $teksAmbil = 'Ambil '
+                                    . ($jmlItem > 1 ? 'kacamata ' . $loop->iteration . ' pada ' : '')
+                                    . 'pesanan ' . $p->nomor_pesanan . ' untuk Anda kerjakan?';
+                            @endphp
+
+                            <span class="pill-status st-menunggu">Menunggu Pengerjaan</span>
+                            <form action="{{ route('pesanan.ambil', $it) }}" method="POST"
+                                data-konfirmasi="{{ $teksAmbil }}"
+                                onsubmit="return confirm(this.dataset.konfirmasi)">
+                                @csrf
+                                <button type="submit" class="btn-ambil">Ambil Pesanan</button>
+                            </form>
+
+                        @elseif ($it->status === 'dikerjakan' && $bolehKerja)
+                            <form action="{{ route('pesanan.status', $it) }}" method="POST">
+                                @csrf @method('PATCH')
+                                <select name="status" class="select-status st-dikerjakan" data-awal="dikerjakan" onchange="ubahStatus(this)">
+                                    <option value="dikerjakan" selected disabled>Sedang Dikerjakan</option>
+                                    <option value="siap_diambil">Siap Diambil</option>
+                                </select>
+                            </form>
+
+                        @else
+                            <span class="pill-status st-{{ $it->status }}">{{ \App\Models\PesananKacamata::STATUS[$it->status] ?? $it->status }}</span>
+                        @endif
+                    </td>
+
+                    @if ($loop->first)
+                        {{-- Keterangan, pembayaran, dan aksi tingkat pesanan --}}
+                        <td rowspan="{{ $jmlItem }}" class="text-center">
+                            <div>{{ $p->keterangan ?: '-' }}</div>
+                            <div class="tgl-kecil mt-1">
+                                @if ($isOwner)
+                                    <a href="{{ route('penjualan.show', $nota) }}">{{ $nota->nomor_nota }}</a>
+                                @else
+                                    <span class="mono">{{ $nota->nomor_nota }}</span>
+                                @endif
+
+                                @if ($p->status === 'batal')
+                                    @if ($p->alasan_batal)<div>{{ $p->alasan_batal }}</div>@endif
+                                    <div class="teks-hangus">DP hangus {{ $rp($dibayar) }}</div>
+                                    @if ($p->frame_dikembalikan)
+                                        <div>Frame dikembalikan ke stok</div>
+                                    @endif
+                                @elseif ($sisa > 0)
+                                    <div class="teks-hangus">DP {{ $rp($dibayar) }}, sisa {{ $rp($sisa) }}</div>
+                                @else
+                                    <div>Lunas</div>
+                                @endif
+                            </div>
+
+                            @if ($jmlItem > 1 && ! $tutup)
+                                <div class="mt-2"><span class="pill-status st-{{ $p->status }}" style="min-width:0">Pesanan: {{ $p->status_label }}</span></div>
+                            @endif
+
+                            @if ($p->status === 'siap_diambil')
+                                @if ($isOwner)
+                                    {{-- Hanya Owner yang boleh menyelesaikan dan menerima pelunasan --}}
+                                    <button type="button" class="btn-selesai" data-bs-toggle="modal" data-bs-target="#modalSelesai"
+                                            data-action="{{ route('pesanan.selesai', $p) }}"
+                                            data-nomor="{{ $p->nomor_pesanan }}"
+                                            data-total="{{ (float) $nota->total }}"
+                                            data-dibayar="{{ $dibayar }}"
+                                            data-sisa="{{ $sisa }}">
+                                        Selesai (diambil)
+                                    </button>
+                                @else
+                                    <div class="tgl-kecil mt-1">Pelunasan dan penyelesaian oleh Owner</div>
+                                @endif
+                            @endif
+
+                            @if ($bisaBatal)
+                                <button type="button" class="btn-batal" data-bs-toggle="modal" data-bs-target="#modalBatal"
+                                        data-action="{{ route('pesanan.batal', $p) }}"
+                                        data-nomor="{{ $p->nomor_pesanan }}"
+                                        data-dibayar="{{ $dibayar }}"
+                                        data-frame="{{ $namaFrameBatal }}">
+                                    Batalkan
+                                </button>
+                            @endif
+                        </td>
                     @endif
-                    @if ($p->status === 'batal' && $p->pembatal)
-                        <div class="tgl-kecil">Dibatalkan: {{ $p->pembatal->nama }}</div>
-                    @endif
-                </td>
-            </tr>
+
+                    {{-- User: petugas yang mengerjakan kacamata ini --}}
+                    <td class="text-center">
+                        @if ($it->petugas)
+                            <div>{{ $it->petugas->nama }}</div>
+                        @else
+                            <div class="text-muted">Belum diambil</div>
+                        @endif
+                        @if ($loop->first)
+                            @if ($p->pencatat)
+                                <div class="tgl-kecil">Dicatat: {{ $p->pencatat->nama }}</div>
+                            @endif
+                            @if ($p->status === 'batal' && $p->pembatal)
+                                <div class="tgl-kecil">Dibatalkan: {{ $p->pembatal->nama }}</div>
+                            @endif
+                        @endif
+                    </td>
+                </tr>
+            @endforeach
         @empty
             <tr>
                 <td colspan="7" class="text-center text-muted py-5">
@@ -409,20 +437,19 @@
                             <option value="">Pilih nota yang belum selesai</option>
                             @foreach ($notaTersedia as $n)
                                 @php
-                                    $detailFrame = $n->detail->first(fn ($d) => strtolower((string) $d->barang->jenis) === 'frame');
+                                    $detailFrame = $n->detail->filter(fn ($d) => strtolower((string) $d->barang->jenis) === 'frame');
                                     $detailLensa = $n->detail->filter(fn ($d) => strtolower((string) $d->barang->jenis) === 'lensa');
-                                    // Ringkasan semua baris lensa, mis. "Lensa A LN-001 x 1, Lensa B LN-002 x 1"
-                                    $ringkasLensa = $detailLensa
-                                        ->map(fn ($d) => $namaBarang($d->barang) . ' x ' . (int) $d->jumlah)
-                                        ->implode(', ');
+                                    // Ringkasan baris frame dan lensa, mis. "Lensa A LN-001 x 1, Lensa B LN-002 x 1"
+                                    $ringkasFrame = $detailFrame->map(fn ($d) => $namaBarang($d->barang) . ' x ' . (int) $d->jumlah)->implode(', ');
+                                    $ringkasLensa = $detailLensa->map(fn ($d) => $namaBarang($d->barang) . ' x ' . (int) $d->jumlah)->implode(', ');
                                 @endphp
                                 <option value="{{ $n->id }}"
                                         data-customer="{{ $n->customer_id }}"
                                         data-pelanggan="{{ $n->customer->nama }}"
-                                        data-frame="{{ $detailFrame ? $namaBarang($detailFrame->barang) : '' }}"
+                                        data-frame="{{ $ringkasFrame }}"
                                         data-lensa="{{ $ringkasLensa }}"
                                         data-jumlah="{{ (int) $detailLensa->sum('jumlah') }}"
-                                        data-unit="{{ json_encode($unitPerNota[$n->id] ?? []) }}"
+                                        data-unit="{{ json_encode($unitPerNota[$n->id] ?? ['frame' => [], 'lensa' => [], 'maks' => 1]) }}"
                                         @selected((string) old('penjualan_id') === (string) $n->id)>
                                     {{ $n->nomor_nota }} | {{ $n->customer->nama }} ({{ $n->tanggal->format('d/m/Y') }})
                                 </option>
@@ -510,7 +537,7 @@
                 <div class="modal-body">
                     <div class="alert alert-warning">
                         DP <strong id="batal_dibayar"></strong> yang sudah dibayar <strong>tidak dikembalikan (hangus)</strong>.
-                        Lensa tidak dikembalikan ke stok. Tindakan ini tidak bisa dibatalkan.
+                        Lensa tidak dikembalikan ke stok. Pembatalan berlaku untuk seluruh kacamata pada pesanan ini dan tidak bisa dibatalkan lagi.
                     </div>
 
                     <label class="form-label">Alasan pembatalan <span class="text-danger">*</span></label>
@@ -585,17 +612,18 @@
             return;
         }
 
-        const opt    = selNota.options[selNota.selectedIndex];
-        const jumlah = parseInt(opt.dataset.jumlah) || 0;
+        const opt = selNota.options[selNota.selectedIndex];
+
+        let unit = { frame: [], lensa: [], maks: 1 };
+        try { unit = JSON.parse(opt.dataset.unit || '{}'); } catch (e) {}
 
         ringkas.innerHTML = '';
         const baris = [
             'Pelanggan: ' + opt.dataset.pelanggan,
             'Frame: ' + (opt.dataset.frame || 'bawaan pelanggan'),
-            'Lensa: ' + (opt.dataset.lensa ? opt.dataset.lensa + ' (total ' + jumlah + ' biji)' : 'lensa lama pelanggan'),
-            opt.dataset.lensa
-                ? 'Isi ukuran sesuai jumlah lensa: 1 biji = satu sisi mata, 2 biji = OD dan OS. Pilih "Ambil dari nota pembelian" untuk menentukan lensa tiap mata.'
-                : 'Lensa lama: ukuran boleh dikosongkan.'
+            'Lensa: ' + (opt.dataset.lensa ? opt.dataset.lensa + ' (total ' + (opt.dataset.jumlah || 0) + ' biji)' : 'lensa lama pelanggan'),
+            'Tiap kacamata memilih frame dan lensa mata kanan/kiri dari nota.'
+                + (unit.maks > 1 ? ' Gunakan "Tambah kacamata" untuk membuat beberapa kacamata sekaligus.' : '')
         ];
         baris.forEach(function (t) {
             const d = document.createElement('div');
@@ -606,16 +634,10 @@
         ringkas.classList.remove('d-none');
         wrap.classList.remove('d-none');
 
-        // Daftar refraksi milik pelanggan di nota (dari partial form pesanan)
-        const sumber = document.getElementById('psn_sumber');
-        const lama = sumber ? (sumber.dataset.lama || null) : null;
+        // Daftar refraksi milik pelanggan di nota, lalu unit frame/lensa (dari partial form pesanan)
         if (typeof window.psnGantiCustomer === 'function') {
-            window.psnGantiCustomer(opt.dataset.customer, lama);
+            window.psnGantiCustomer(opt.dataset.customer);
         }
-
-        // Unit lensa (per biji) pada nota ini, untuk pilihan lensa mata kanan/kiri
-        let unit = [];
-        try { unit = JSON.parse(opt.dataset.unit || '[]'); } catch (e) { unit = []; }
         if (typeof window.psnGantiNota === 'function') {
             window.psnGantiNota(unit);
         }
@@ -725,7 +747,7 @@
     // ----- Ubah status lewat dropdown (Dikerjakan -> Siap Diambil), dengan konfirmasi -----
     function ubahStatus(el) {
         const teks = el.options[el.selectedIndex].text;
-        if (confirm('Ubah status pesanan menjadi "' + teks + '"?\nStatus tidak bisa dikembalikan.')) {
+        if (confirm('Ubah status kacamata ini menjadi "' + teks + '"?\nStatus tidak bisa dikembalikan.')) {
             el.form.submit();
         } else {
             el.value = el.dataset.awal;

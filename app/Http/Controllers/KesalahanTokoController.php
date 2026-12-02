@@ -22,9 +22,14 @@ class KesalahanTokoController extends Controller
         ])->latest('id')->paginate(10);
 
         // Pesanan yang lensanya dari toko dan sudah masuk tahap pengerjaan
-        $pesananOpsi = PesananKacamata::with(['customer', 'lensa'])
+        $pesananOpsi = PesananKacamata::with([
+            'customer',
+            'items.lensaOd.barang',
+            'items.lensaOs.barang',
+            ])
             ->whereIn('status', ['dikerjakan', 'siap_diambil', 'selesai'])
-            ->whereNotNull('lensa_id')
+            ->whereHas('items', fn ($q) => $q->whereNotNull('lensa_od_detail_id')
+                ->orWhereNotNull('lensa_os_detail_id'))
             ->latest('id')
             ->limit(100)
             ->get();

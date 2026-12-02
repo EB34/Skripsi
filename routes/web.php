@@ -77,8 +77,8 @@ Route::middleware('auth')->group(function () {
     // Selesai (diambil) + pelunasan dipindah ke grup role:owner di bawah.
     Route::get('/pesanan', [PesananController::class, 'index'])->name('pesanan.index');
     Route::post('/pesanan', [PesananController::class, 'store'])->name('pesanan.store');
-    Route::post('/pesanan/{pesanan}/ambil', [PesananController::class, 'ambil'])->name('pesanan.ambil');
-    Route::patch('/pesanan/{pesanan}/status', [PesananController::class, 'ubahStatus'])->name('pesanan.status');
+    Route::post('/pesanan/item/{item}/ambil', [PesananController::class, 'ambil'])->name('pesanan.ambil');
+    Route::patch('/pesanan/item/{item}/status', [PesananController::class, 'ubahStatus'])->name('pesanan.status');
     Route::post('/pesanan/{pesanan}/batal', [PesananController::class, 'batalkan'])->name('pesanan.batal');
 
     // Log notifikasi WhatsApp dan template pesan (Owner dan Petugas)
