@@ -8,7 +8,7 @@ use Illuminate\Validation\Rule;
 
 class KategoriBarangController extends Controller
 {
-    // Spasi ganda dijadikan satu supaya "Blue  Ray" dan "Blue Ray" tidak lolos sebagai dua nama berbeda
+    // Double space dijadiin 1
     private function bersihkan(Request $request): void
     {
         $request->merge(['nama' => preg_replace('/\s+/', ' ', trim((string) $request->input('nama')))]);
@@ -27,7 +27,7 @@ class KategoriBarangController extends Controller
 
     public function index(Request $request)
     {
-        // Tab aktif: frame (bawaan), lensa, atau softlens
+        // Tab aktif= frame, lensa, atau softlens
         $jenis = $request->input('jenis');
         if (! array_key_exists($jenis, KategoriBarang::JENIS)) {
             $jenis = 'frame';

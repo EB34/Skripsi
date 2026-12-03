@@ -22,7 +22,7 @@ class DashboardController extends Controller
         $user    = Auth::user();
         $isOwner = $user->isOwner();
 
-        // Periode: minggu (Senin-Minggu) atau bulan. Default minggu.
+        // Periodeper minggu ato bulan
         $periode  = $request->query('periode') === 'bulan' ? 'bulan' : 'minggu';
         $sekarang = Carbon::now();
 
@@ -37,13 +37,12 @@ class DashboardController extends Controller
         $labelPeriode = $awal->copy()->locale('id')->translatedFormat('j M')
             . ' - ' . $akhir->copy()->locale('id')->translatedFormat('j M Y');
 
-        // ===== Data untuk Owner dan Staff (tanpa angka rupiah) =====
+        // ===== Data Owner + Staff =====
         $data = [
             'isOwner'      => $isOwner,
             'periode'      => $periode,
             'labelPeriode' => $labelPeriode,
 
-            // Sama dengan Monitoring Stok dan pil bar atas
             'stokMenipis'  => Barang::menipis()->count(),
             'stokKritis'   => Barang::menipis()
                 ->orderByRaw('CAST(stok_tersedia AS SIGNED) - CAST(stok_minimum AS SIGNED) asc')
@@ -70,10 +69,10 @@ class DashboardController extends Controller
             'pesananBelumAda'   => PesananKacamata::where('status', 'menunggu')->whereNull('petugas_id')->count(),
             'pesananSaya'       => PesananKacamata::where('status', 'dikerjakan')->where('petugas_id', $user->id)->count(),
 
-            // Jumlah nota dalam periode (angka saja, aman untuk Staff)
+            // Jmlh nota dlm periode
             'jumlahNota' => Penjualan::whereBetween('tanggal', [$awal->toDateString(), $akhir->toDateString()])->count(),
 
-            // Barang yang terjual saat stok sistem kurang dan belum ditandai "sudah dipesan" (Owner dan Staff, tanpa harga)
+            // Barang yg terjual wkt stok sistem kurang dan belum ditandai sudah dipesan
             'kurangStok' => DetailPenjualan::with(['barang', 'penjualan.customer'])
                 ->where('jumlah_kurang', '>', 0)
                 ->whereNull('sudah_dipesan_pada')
@@ -82,19 +81,19 @@ class DashboardController extends Controller
                 ->get(),
         ];
 
-        // ===== Data khusus Staff =====
-        if (! $isOwner) {
-            $data['rusakSaya'] = BarangRusak::where('user_id', $user->id)
-                ->whereBetween('created_at', [$awal, $akhir])
-                ->count();
+            // ===== Data khusus Staff =====
+            if (! $isOwner) {
+                $data['rusakSaya'] = BarangRusak::where('user_id', $user->id)
+                    ->whereBetween('created_at', [$awal, $akhir])
+                    ->count();
 
-            return view('dashboard', $data);
-        }
+                return view('dashboard', $data);
+            }
 
-        // ===== Data khusus Owner (ada nominal rupiah, tidak pernah dikirim ke view Staff) =====
+        // ===== Data khusus Owner =====
         $data['uangMasuk'] = (float) PembayaranPenjualan::whereBetween('dibayar_pada', [$awal, $akhir])->sum('jumlah');
 
-        // Piutang = sisa bayar nota yang masih berjalan (kondisi saat ini, bukan per periode)
+        // Piutang = buat liat total transaksi yg blm lunas/bru dp
         $data['piutang'] = Penjualan::where('status', 'berjalan')
             ->withSum('pembayaran', 'jumlah')
             ->get()

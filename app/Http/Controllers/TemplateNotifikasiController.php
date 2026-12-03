@@ -45,7 +45,7 @@ class TemplateNotifikasiController extends Controller
             ]);
         }
 
-        // Penanda wajib untuk template ini
+        // Penanda wajib buat template
         // foreach (TemplateNotifikasi::DAFTAR[$kode]['wajib'] as $wajib) {
         //     if (! str_contains($isi, '{' . $wajib . '}')) {
         //         return back()->withInput()->withErrors([

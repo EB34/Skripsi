@@ -48,7 +48,7 @@ class LokasiController extends Controller
 
         $jadiGudang = $request->boolean('is_gudang');
 
-        // Minimal harus ada satu gudang karena barang masuk (PO) selalu ke gudang
+        // Minim hrs ada 1 gudang krn barang masuk selalu ke gudang
         if ($lokasi->is_gudang && !$jadiGudang && $this->gudangLain($lokasi) === 0) {
             return back()->with('error', 'Minimal harus ada satu gudang. Jadikan lokasi lain sebagai gudang dulu.');
         }
@@ -77,7 +77,6 @@ class LokasiController extends Controller
         }
 
         DB::transaction(function () use ($lokasi) {
-            // Baris stok berjumlah 0 tidak berarti apa-apa, bersihkan supaya FK tidak menghalangi
             StokLokasi::where('lokasi_id', $lokasi->id)->delete();
             $lokasi->delete();
         });
@@ -85,7 +84,7 @@ class LokasiController extends Controller
         return redirect()->route('lokasi.index')->with('success', 'Lokasi berhasil dihapus.');
     }
 
-    /** Jumlah gudang selain lokasi ini. */
+    /** Jmlh gudang selain lokasi ini */
     private function gudangLain(Lokasi $lokasi): int
     {
         return Lokasi::where('is_gudang', true)->where('id', '!=', $lokasi->id)->count();

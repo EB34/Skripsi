@@ -21,15 +21,15 @@ class CustomerController extends Controller
         return ['no_whatsapp.regex' => 'Nomor WhatsApp tidak valid. Contoh: 081234567890'];
     }
 
-    // 0812-345-678 / +62 812 345 678 / 812345678  ->  62812345678
+    // Cth :0812-345-678/+62 812 345 678/812345678 -> 62812345678
     private function rapikanNomor(?string $nomor): ?string
     {
         if (! $nomor) {
             return null;
         }
-
-        $nomor = preg_replace('/\D/', '', $nomor);   // buang semua selain angka
-
+        // buang selain angka
+        $nomor = preg_replace('/\D/', '', $nomor);
+        // ganti 0 jd 62, kl lgsg 8 dpn dikasi 62
         if (str_starts_with($nomor, '0')) {
             $nomor = '62' . substr($nomor, 1);
         } elseif (str_starts_with($nomor, '8')) {
@@ -38,8 +38,6 @@ class CustomerController extends Controller
 
         return $nomor;
     }
-
-    // "John   Smith " -> "John Smith"
     private function rapikanNama(string $nama): string
     {
         return preg_replace('/\s+/', ' ', trim($nama));
@@ -58,6 +56,7 @@ class CustomerController extends Controller
 
         return Customer::query()
             ->withCount('penjualan')
+            // Cek nama/wa yg sama, kecuali id customer yg lg diedit
             ->when($kecualiId, fn ($q) => $q->where('id', '!=', $kecualiId))
             ->where(function ($q) use ($nama, $wa) {
                 if ($nama !== null) {
@@ -108,7 +107,7 @@ class CustomerController extends Controller
         $data['nama']        = $this->rapikanNama($data['nama']);
         $data['no_whatsapp'] = $this->rapikanNomor($data['no_whatsapp'] ?? null);
 
-        // Nama/nomor yang sama boleh dipakai lagi, tapi harus dikonfirmasi lewat popup dulu
+        // Nama/nomor yg sama blh dipake lg, tp hrs dikonfirmasi dl
         if (! $request->boolean('konfirmasi_duplikat')) {
             $kembar = $this->cariKembar($data['nama'], $data['no_whatsapp']);
 
@@ -133,8 +132,7 @@ class CustomerController extends Controller
         $data['nama']        = $this->rapikanNama($data['nama']);
         $data['no_whatsapp'] = $this->rapikanNomor($data['no_whatsapp'] ?? null);
 
-        // Hanya bagian yang diubah yang diperiksa, supaya pelanggan yang kebetulan punya "kembaran"
-        // tidak memunculkan popup setiap kali datanya diedit.
+        // Cmn bagian yg diubah yg dicek, spy customer yg datanya sama ga muncul popup tiap datanya diedit
         if (! $request->boolean('konfirmasi_duplikat')) {
             $kembar = $this->cariKembar(
                 $data['nama'] !== $customer->nama ? $data['nama'] : null,

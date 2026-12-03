@@ -35,7 +35,7 @@ class PesananController extends Controller
         ]);
 
         if ($cari !== '') {
-            // Nomor yang diketik 0812... dicocokkan juga dengan format tersimpan 62812...
+            // Nomor yang diketik 0812... dicocokkan juga dgn format tersimpan 62812...
             $angka = preg_replace('/\D/', '', $cari);
             if (str_starts_with($angka, '0')) {
                 $angka = '62' . substr($angka, 1);
@@ -43,14 +43,14 @@ class PesananController extends Controller
 
             $query->where(function ($w) use ($cari, $angka) {
                 $w->where('nomor_pesanan', 'like', "%{$cari}%")
-                  ->orWhereHas('customer', function ($c) use ($cari, $angka) {
-                      $c->where('nama', 'like', "%{$cari}%")
+                ->orWhereHas('customer', function ($c) use ($cari, $angka) {
+                    $c->where('nama', 'like', "%{$cari}%")
                         ->orWhere(Customer::KOLOM_WA, 'like', "%{$cari}%");
-                      if ($angka !== '') {
-                          $c->orWhere(Customer::KOLOM_WA, 'like', "%{$angka}%");
-                      }
-                  })
-                  ->orWhereHas('penjualan', fn ($n) => $n->where('nomor_nota', 'like', "%{$cari}%"));
+                        if ($angka !== '') {
+                            $c->orWhere(Customer::KOLOM_WA, 'like', "%{$angka}%");
+                            }
+                            })
+                            ->orWhereHas('penjualan', fn ($n) => $n->where('nomor_nota', 'like', "%{$cari}%"));
             });
         }
 
@@ -61,11 +61,11 @@ class PesananController extends Controller
         // $pesanan = $query->latest('id')->paginate(15)->withQueryString();
         $pesanan = $query
             ->orderByRaw("FIELD(status, 'dikerjakan', 'menunggu', 'siap_diambil', 'batal', 'selesai')")
-            ->orderByDesc('id')   // di dalam status yang sama, yang terbaru di atas
+            ->orderByDesc('id')   // di dlm status yang sama, yg terbaru di atas
             ->paginate(15)
             ->withQueryString();
 
-        // Kartu statistik selalu menghitung semua pesanan (tidak ikut filter)
+        // Kartu statistik selalu menghitung semua pesanan (tdk ikut filter, buat dashboard)
         $hitung = PesananKacamata::select('status', DB::raw('count(*) as total'))
             ->groupBy('status')
             ->pluck('total', 'status');
@@ -78,7 +78,7 @@ class PesananController extends Controller
             'selesai'      => (int) ($hitung['selesai'] ?? 0),
         ];
 
-        // Nota yang boleh dibuatkan pesanan: masih berjalan, belum punya pesanan, ada pelanggan, berisi frame atau lensa
+        // Nota yg blh dibuatkan pesanan= msh berjalan, blm pny pesanan, ada pelanggan, berisi frame atau lensa
         $notaTersedia = Penjualan::with(['customer', 'detail.barang'])
             ->where('status', 'berjalan')
             ->whereNotNull('customer_id')
@@ -92,7 +92,7 @@ class PesananController extends Controller
             ->whereIn('id', $notaTersedia->pluck('customer_id')->unique())
             ->get();
 
-        // Unit frame dan lensa per biji untuk tiap nota + batas jumlah kacamata
+        // Unit frame dan lensa per biji utk tiap nota + batas jumlah kacamata
         $unitPerNota = [];
         foreach ($notaTersedia as $n) {
             $unitPerNota[$n->id] = PesananService::unitNota($n->detail);
@@ -109,7 +109,7 @@ class PesananController extends Controller
         ]);
     }
 
-    /** Tombol "Buat Pesanan Baru": pesanan (satu atau lebih kacamata) dibuat dari nota yang sudah ada. */
+    // Tombol "Buat Pesanan Baru"= pesanan (satu atau lebih kacamata) dibuat dari nota yang sudah ada
     public function store(Request $request, PesananService $layanan)
     {
         $data = $request->validate(array_merge([
@@ -131,10 +131,8 @@ class PesananController extends Controller
             ->with('success', "Pesanan {$pesanan->nomor_pesanan} dicatat untuk nota {$nota->nomor_nota}.");
     }
 
-    /**
-     * Self-assignment per kacamata: petugas mengambil SATU kacamata dengan akunnya sendiri.
-     * Petugas berbeda boleh mengerjakan kacamata berbeda pada pesanan yang sama.
-     */
+    // Self-assignment per kacamata: petugas ambil 1 kacamata dengan akunnya sndiri
+    // Petugas yg lain blh mengerjakan kacamata yg berbeda pd pesanan yg sm
     public function ambil(PesananKacamataItem $item)
     {
         $nomor = null;
@@ -168,11 +166,8 @@ class PesananController extends Controller
         return back()->with('success', "Kacamata {$item->urutan} pada pesanan {$nomor} kini Anda kerjakan.");
     }
 
-    /**
-     * Dikerjakan -> Siap Diambil untuk SATU kacamata. Hanya petugas yang mengerjakan (atau Owner).
-     * WhatsApp dikirim sekali, ketika kacamata TERAKHIR menjadi Siap Diambil, dan SETELAH transaksi database selesai,
-     * supaya kunci baris tidak tertahan dan kegagalan WhatsApp tidak membatalkan perubahan status.
-     */
+    // Cmn petugas yg mengerjakan kacamata itu (atau Owner) yg bs mengubah statusnya jd Siap Diambil
+    // Notifikasi WhatsApp dikirim sekali, waktu kacamata terakhir di pesanan itu jd Siap Diambil
     public function ubahStatus(Request $request, PesananKacamataItem $item, NotifikasiService $notifikasi)
     {
         if ($request->input('status') !== 'siap_diambil') {
@@ -203,7 +198,7 @@ class PesananController extends Controller
 
                 $i->update(['status' => 'siap_diambil', 'siap_diambil_pada' => now()]);
 
-                $semuaSiap = $p->sinkronStatus();   // true hanya kalau ini kacamata terakhir
+                $semuaSiap = $p->sinkronStatus();   // true cmn kalau ini kacamata terakhir
                 $nomor     = $p->nomor_pesanan;
                 $idPesanan = $p->id;
             });
@@ -217,7 +212,7 @@ class PesananController extends Controller
             return back()->with('success', $pesan . ' Notifikasi WhatsApp dikirim setelah semua kacamata siap.');
         }
 
-        // Status sudah tersimpan. Apa pun yang terjadi pada notifikasi tidak boleh membatalkannya.
+        // Status sudah tersimpan. Apa pun yang terjadi pd notifikasi ga blh membatalkanny
         try {
             $log = $notifikasi->kirimSiapDiambil(PesananKacamata::findOrFail($idPesanan));
 
@@ -234,10 +229,7 @@ class PesananController extends Controller
         return back()->with('success', $pesan);
     }
 
-    /**
-     * Pelanggan mengambil barang: sisa pembayaran dilunasi saat itu juga, lalu pesanan dan nota selesai.
-     * Hanya untuk pesanan yang SEMUA kacamatanya siap (status header "siap_diambil").
-     */
+    // Hanya untuk pesanan yang smua kacamatanya siap (status header "siap_diambil")
     public function selesaikan(Request $request, PesananKacamata $pesanan)
     {
         $v = Validator::make($request->all(), [
@@ -308,10 +300,8 @@ class PesananController extends Controller
         return back()->with('success', $pesan);
     }
 
-    /**
-     * Pembatalan pesanan yang masih berstatus DP: DP hangus, nota ikut batal, lensa tidak kembali ke stok.
-     * Frame toko yang dipakai di kacamata-kacamata pesanan ini boleh dikembalikan ke stok kalau dicentang.
-     */
+    // Cmn buat pesanan yg smua kacamatanya msh menunggu/dikerjakan/siap_diambil (belum selesai)
+    // DP hangus, nota batal, lensa ga kembali ke stok. Frame toko yg dipakai di pesanan blh dikembalikan ke stok
     public function batalkan(Request $request, PesananKacamata $pesanan, StokPesananService $stok)
     {
         $v = Validator::make($request->all(), [
@@ -345,7 +335,7 @@ class PesananController extends Controller
                 }
 
                 if ($kembalikan) {
-                    // Frame toko yang dipakai kacamata pada pesanan ini, dikelompokkan per baris nota
+                    // Frame toko yg dipakai kacamata di pesanan ini, dikelompokkan per baris nota
                     $grup = $p->items()->whereNotNull('frame_detail_id')->get()->groupBy('frame_detail_id');
 
                     if ($grup->isEmpty()) {
@@ -364,7 +354,7 @@ class PesananController extends Controller
                             throw new RuntimeException('Frame pada nota ini sudah pernah dikembalikan ke stok.');
                         }
 
-                        // Harga beli batch baru = HPP rata-rata per unit saat frame dijual
+                        // Harga beli batch baru = HPP rata2 per unit saat frame dijual
                         $hppPerUnit = $baris->jumlah > 0 ? round((float) $baris->hpp / (int) $baris->jumlah, 2) : 0.0;
 
                         $stok->kembalikanKeStok(

@@ -24,9 +24,8 @@ class StokController extends Controller
     {
         $cari = trim((string) $request->input('cari'));
 
-        // Barang paling berisiko (stok paling dekat/di bawah batas) tampil paling atas.
-        // CAST ke SIGNED wajib: kolom UNSIGNED dikurangi bisa error kalau hasilnya negatif.
-        // Lensa custom (tanpa stok) tidak dimonitor karena memang tidak punya stok.
+        // Barang plg yg stokny paling dekat/di bawah batas min tampil paling atas
+        // Lensa custom (tanpa stok) ga dimonitor krn mmg ga pny stok
         $daftarBarang = Barang::query()
             ->where('tanpa_stok', false)
             ->with(['stokLokasi.lokasi', 'kategori'])
@@ -34,12 +33,12 @@ class StokController extends Controller
                 $query->where(function ($w) use ($cari) {
                     $w->where('kode_model', 'like', "%{$cari}%")
                       ->orWhere('merk', 'like', "%{$cari}%")
-                      // "Nama barang" di tabel = jenis + merk, misalnya "Lensa Essilor"
+                      // "Nama barang" di tabel = jenis + merk, Cth: "Lensa Essilor"
                       ->orWhereRaw("CONCAT(jenis, ' ', merk) like ?", ["%{$cari}%"])
-                      // Nama kategori, misalnya "plastik" atau "photochromic"
+                      // Nama kategori, Cth: "plastik" atau "photochromic"
                       ->orWhereHas('kategori', fn ($k) => $k->where('nama', 'like', "%{$cari}%"));
 
-                    // Mengetik angka (misalnya -2.25 atau -2,25) mencari lensa/softlens dengan SPH itu
+                    // Cari ukuran sph/cyl
                     $angka = str_replace(',', '.', $cari);
                     if (is_numeric($angka)) {
                         $w->orWhere('sph', (float) $angka);
@@ -52,7 +51,7 @@ class StokController extends Controller
             ->paginate(10)
             ->withQueryString();
 
-        // Mencapai atau di bawah batas minimum (sudah termasuk yang habis). Sama dengan pil di bar atas.
+        // Barang yg mencapai ato di bwh batas minimum (termasuk yg habis)
         $jumlahMenipis = Barang::menipis()->count();
 
         return view('stok.index', [
@@ -75,23 +74,23 @@ class StokController extends Controller
         if ($cari = $request->input('cari')) {
             $query->where(function ($q) use ($cari) {
                 $q->where('keterangan', 'like', "%{$cari}%")
-                  ->orWhereHas('barang', function ($b) use ($cari) {
-                      $b->where(function ($w) use ($cari) {
-                          $w->where('kode_model', 'like', "%{$cari}%")
+                ->orWhereHas('barang', function ($b) use ($cari) {
+                    $b->where(function ($w) use ($cari) {
+                        $w->where('kode_model', 'like', "%{$cari}%")
                             ->orWhere('merk', 'like', "%{$cari}%");
-                      });
-                  })
-                  // Nomor referensi: cari di nomor PO (pembelian) dan nomor nota (penjualan)
+                            });
+                            })
+                  // Nomor referensi: cari di nmr PO (pembelian) dan nmr nota (penjualan)
                   ->orWhere(function ($r) use ($cari) {
-                      $r->where('referensi_tipe', 'pembelian')
+                    $r->where('referensi_tipe', 'pembelian')
                         ->whereIn('referensi_id', Pembelian::where('nomor_po', 'like', "%{$cari}%")->select('id'));
-                  })
+                        })
                   ->orWhere(function ($r) use ($cari) {
                       $r->where('referensi_tipe', 'penjualan')
                         ->whereIn('referensi_id', Penjualan::where('nomor_nota', 'like', "%{$cari}%")->select('id'));
                   });
 
-                // Referensi lain (BR-, OPN-) tidak punya nomor dokumen, jadi dicari lewat angka id-nya
+                // Referensi lain misal:BR-/write off ga pny nomor dokumen, jadi dicari pk angka id nya
                 if (ctype_digit($cari)) {
                     $q->orWhere(function ($r) use ($cari) {
                         $r->whereNotIn('referensi_tipe', ['pembelian', 'penjualan'])
@@ -105,7 +104,7 @@ class StokController extends Controller
             ->paginate(15)
             ->withQueryString();
 
-        // Ambil nomor PO / nomor nota asli untuk baris-baris di halaman ini (2 query)
+        // Ambil nmr PO / nmr nota asli buat baris2 di halaman ini
         MutasiStok::muatNomorDokumen($mutasi->getCollection());
 
         return view('stok.mutasi', [
@@ -118,14 +117,13 @@ class StokController extends Controller
     /** Tab 3: Penanganan Barang Rusak. */
     public function rusak()
     {
-        // Yang masih menunggu keputusan tampil paling atas.
+        // Yg msh menunggu keputusan tampil paling atas
         $daftarRusak = BarangRusak::with(['barang', 'pelapor'])
             ->orderByRaw("status = 'menunggu_keputusan' desc")
             ->orderByDesc('id')
             ->paginate(10);
 
-        // PO asal per barang, untuk dropdown "Retur ke Supplier" di modal keputusan.
-        // Bentuk: [barang_id => [['id' => ..., 'label' => ...], ...]]
+        // Ambil daftar id barang unik dr data barang rusak, buat cari PO asal masing2 barang
         $barangIds = $daftarRusak->getCollection()->pluck('barang_id')->unique()->values();
 
         $poPerBarang = DetailPembelian::with('pembelian.supplier')
@@ -176,7 +174,7 @@ class StokController extends Controller
                 Auth::id()
             );
 
-            // Keterangan baru untuk laporan ini (nanti dipakai di surat jalan kalau diretur)
+            // Keterangan baru utk laporan ini (nnt dipakai di surat jalan klo diretur)
             $laporan->forceFill(['keterangan' => trim($data['keterangan'])])->save();
         } catch (RuntimeException $e) {
             return back()->withInput()->with('error', $e->getMessage());
@@ -186,8 +184,7 @@ class StokController extends Controller
             ->with('success', 'Laporan barang rusak dicatat. Stok layak jual sudah dikurangi.');
     }
 
-    /** Keputusan Owner: retur ke supplier (wajib PO asal dan alasan) atau write off. */
-        /** Keputusan Owner: retur ke supplier (wajib PO asal dan alasan) atau write off. */
+    // Keputusan Owner: retur ke supplier (wajib PO asal + alasan) atau write off
     public function putuskanRusak(Request $request, BarangRusak $barangRusak, StokService $stokService)
     {
         $data = $request->validate([
@@ -214,8 +211,8 @@ class StokController extends Controller
                 $data['alasan_retur'] ?? null
             );
 
-            // Keterangan di surat jalan = keterangan baru dari laporan barang rusak ini,
-            // bukan keterangan saat penerimaan barang
+            // Keterangan di surat jalan = keterangan baru dr laporan barang rusak ini,
+            // bkn keterangan wkt penerimaan barang
             if ($retur) {
                 $retur->detail()->update(['keterangan' => $barangRusak->keterangan]);
             }
@@ -230,18 +227,18 @@ class StokController extends Controller
         return redirect()->route('stok.rusak')->with('success', $pesan);
     }
 
-    /** Halaman detail satu barang: stok per lokasi, batch FIFO, kartu stok, koreksi, dan pengaturan. */
+    // Halaman detail satu barang: stok per lokasi, batch FIFO, kartu stok, koreksi, dan pengaturan
     public function show(Barang $barang, StokService $stokService)
     {
         $batchAktif = $barang->batchAktif()->get();
         $mutasi     = $barang->mutasiStok()->orderByDesc('tanggal')->orderByDesc('id')->paginate(15);
         $nilai      = $barang->nilaiPersediaan();
 
-        // Daftar lokasi (gudang dulu) dan peta jumlah: lokasi_id => jumlah
+        // Daftar lokasi (gudang dulu) + peta jumlah: lokasi_id => jumlah
         $daftarLokasi = Lokasi::orderByDesc('is_gudang')->orderBy('id')->get();
         $petaLokasi   = $barang->stokLokasi()->pluck('jumlah', 'lokasi_id');
 
-        // Harga awal di form koreksi kalau stok ditambah (harga batch terbaru, boleh diubah)
+        // Harga awal di form koreksi klo stok ditambah (harga batch terbaru, boleh diubah)
         $hargaTerakhir = $stokService->hargaBeliTerakhir($barang->id);
 
         return view('stok.show', compact(
@@ -249,13 +246,13 @@ class StokController extends Controller
         ));
     }
 
-    /** Koreksi stok (opname): boleh mengurangi maupun menambah. */
+    // Koreksi stok (opname): blh kurangi ato nambah,wajib kasih alasan
     public function sesuaikan(Request $request, Barang $barang, StokService $stokService)
     {
         $data = $request->validate([
             'jumlah_fisik' => ['required', 'integer', 'min:0'],
             'alasan'       => ['required', 'string', 'max:150'],
-            // Harga beli wajib hanya kalau stok akan bertambah (fisik > stok sistem)
+            // Harga beli wajib cmn klo stok bertambah (fisik > stok sistem)
             'harga_beli'   => [
                 Rule::requiredIf(fn () => (int) $request->input('jumlah_fisik') > (int) $barang->stok_tersedia),
                 'nullable', 'numeric', 'min:0',
@@ -292,7 +289,7 @@ class StokController extends Controller
         return redirect()->route('stok.show', $barang->id)->with('success', $pesan);
     }
 
-    /** Pindah barang antar lokasi (bukan FIFO, jumlah sesuai keputusan owner). */
+    // Pindah brg antar lokasi (bkn FIFO, jmlh sesuai keputusan owner)
     public function pindahLokasi(Request $request, Barang $barang, StokService $stokService)
     {
         $data = $request->validate([
@@ -325,7 +322,7 @@ class StokController extends Controller
         return redirect()->route('stok.show', $barang->id)->with('success', 'Barang berhasil dipindah.');
     }
 
-    /** Mengatur batas "stok menipis" untuk satu barang. */
+    // Atur batas "stok menipis" utk satu barang
     public function aturPengaturan(Request $request, Barang $barang)
     {
         $data = $request->validate([
@@ -342,10 +339,10 @@ class StokController extends Controller
             ->with('success', 'Batas stok menipis diubah menjadi ' . $barang->stok_minimum . ' unit.');
     }
 
-        /** Daftar barang yang masih punya stok layak jual, untuk dropdown "Lapor Barang Rusak". */
+        // Daftar barang yg msh pny stok layak jual, buat dropdown "Lapor Barang Rusak"
         private function opsiBarang()
         {
-            // jenis, sph, cyl ikut diambil supaya accessor ukuran_label (SPH/CYL) bisa dipakai di dropdown
+            // jenis, sph, cyl ikut diambil supaya ukuran_label (SPH/CYL) bisa dipakai di dropdown
             return Barang::where('stok_tersedia', '>', 0)
             ->orderBy('kode_model')
             ->orderBy('sph')

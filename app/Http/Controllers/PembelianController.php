@@ -29,7 +29,7 @@ class PembelianController extends Controller
             ->latest('id')
             ->paginate(10);
 
-        // Data untuk popup Buat PO: hanya Owner yang boleh membuat PO, jadi staff tidak perlu datanya
+        // Data buat popup Buat PO
         $supplier = collect();
         $barang   = collect();
         $custom   = collect();
@@ -38,15 +38,14 @@ class PembelianController extends Controller
         if ($isOwner) {
             $supplier = Supplier::with('kontak')->orderBy('nama_perusahaan')->get();
 
-            // PO barang stok: lensa custom tidak ikut (dipesan lewat jenis "Lensa Custom")
+            // PO barang stok, lensa custom ga ikt
             $barang = Barang::where('tanpa_stok', false)
             ->orderBy('kode_model')
             ->orderBy('cyl')
             ->orderBy('sph')
             ->get();
 
-            // Biji lensa custom yang masih menunggu dipesan: nota berjalan dan tidak punya PO aktif
-            // (PO yang sudah diretur potong tagihan tidak dihitung, jadi lensanya bisa dipesan ulang)
+            // Lensa custom yg msh menunggu dipesan, nota berjalan dan ga punya PO aktif
             $custom = DetailPenjualan::with(['barang', 'penjualan.customer'])
                 ->whereHas('barang', fn ($q) => $q->where('tanpa_stok', true))
                 ->whereHas('penjualan', fn ($q) => $q->where('status', 'berjalan'))
@@ -54,7 +53,7 @@ class PembelianController extends Controller
                 ->orderBy('id')
                 ->get();
 
-            // Tombol "Buat PO" di dashboard: ?kurang=<id baris nota>. Barang dan jumlah diambil dari baris itu.
+            // Buat prefill bagian tombol buat PO di dashboard, Barang + jumlah diambil dari baris itu
             if ($request->filled('kurang')) {
                 $baris = DetailPenjualan::where('jumlah_kurang', '>', 0)
                     ->whereNull('sudah_dipesan_pada')
@@ -101,6 +100,7 @@ class PembelianController extends Controller
                     $ids   = collect($data['items'])->pluck('detail_penjualan_id');
                     $baris = DetailPenjualan::with(['barang', 'penjualan'])
                         ->whereIn('id', $ids)
+                        // Kunci baris spy tdk dipesan 2x oleh 2 user yg berbeda
                         ->lockForUpdate()
                         ->get()
                         ->keyBy('id');
@@ -108,13 +108,14 @@ class PembelianController extends Controller
                     foreach ($data['items'] as $item) {
                         $dp = $baris[$item['detail_penjualan_id']] ?? null;
 
+                        // Memastikan yg dipilih adlh lensa custom
                         if (! $dp || ! $dp->barang->tanpa_stok) {
                             throw new RuntimeException('Ada baris yang bukan lensa custom.');
                         }
                         if ($dp->penjualan->status !== 'berjalan') {
                             throw new RuntimeException("{$dp->label_nota}: nota tidak lagi berjalan, tidak bisa dipesan.");
                         }
-                        // Hanya PO yang masih berlaku yang menghalangi. PO yang sudah diretur potong tagihan boleh diganti PO baru.
+                        // Lensa custom cmn blh dipesan klo nota msh berjalan
                         $sudahAda = DetailPembelian::where('detail_penjualan_id', $dp->id)
                             ->where('diretur', false)
                             ->exists();
@@ -123,6 +124,7 @@ class PembelianController extends Controller
                         }
                     }
                 } else {
+                    // Mencegah pemesanan double, Cmn PO yg blm diretur yg dihitung
                     $ada = Barang::whereIn('id', collect($data['items'])->pluck('barang_id'))
                         ->where('tanpa_stok', true)->exists();
                     if ($ada) {
@@ -130,7 +132,7 @@ class PembelianController extends Controller
                     }
                 }
 
-                // Nomor PO: PO-ddmmyyyy-urutan di hari itu, contoh PO-31082026-1
+                // Buat no + header PO, Nomor PO= PO-ddmmyyyy-urutan di hari itu, Cth: PO-31082026-1
                 $urut  = Pembelian::whereDate('tanggal', $data['tanggal'])->count() + 1;
                 $nomor = 'PO-' . date('dmY', strtotime($data['tanggal'])) . '-' . $urut;
 
@@ -141,6 +143,7 @@ class PembelianController extends Controller
                     'status'      => 'menunggu_pengiriman',
                 ]);
 
+                // Buat baris detail PO, lensa custom + stok dipisah
                 foreach ($data['items'] as $item) {
                     if ($custom) {
                         $dp = $baris[$item['detail_penjualan_id']];
@@ -153,6 +156,7 @@ class PembelianController extends Controller
                             'sisa_jumlah'         => 0,
                         ]);
                     } else {
+                        // Klo lensa custom, sll referensi ke nota
                         $p->detail()->create([
                             'barang_id'      => $item['barang_id'],
                             'jumlah_dipesan' => $item['jumlah'],
@@ -165,7 +169,7 @@ class PembelianController extends Controller
                 return $p;
             });
         } catch (RuntimeException $e) {
-            // withErrors + withInput supaya popup Buat PO terbuka lagi dengan isian tadi
+            // withErrors + withInput spy popup Buat PO terbuka lagi dan sdh terisi dgn isian tadi
             return back()->withInput()->withErrors(['items' => $e->getMessage()]);
         }
 
@@ -185,13 +189,6 @@ class PembelianController extends Controller
         return view('pembelian.show', compact('pembelian', 'isOwner'));
     }
 
-    /**
-     * Verifikasi penerimaan fisik (popup checklist).
-     * Barang stok: stok masuk, cacat otomatis diretur. Setelah masuk, barang dipakai dulu untuk
-     * memenuhi nota yang tadinya terjual saat stok kurang (HPP nota itu diisi di sini).
-     * Lensa custom: tidak masuk stok. HPP baris nota diisi dari harga beli PO untuk unit yang bagus.
-     * Kalau lensa custom cacat, retur ke supplier dibuat otomatis dan HPP nota tidak diisi.
-     */
     public function terima(Request $request, Pembelian $pembelian, StokService $stok)
     {
         $request->validate([
@@ -205,7 +202,7 @@ class PembelianController extends Controller
 
         $pembelian->load('detail.barang');
 
-        // Periksa aturan antar-angka dulu, sebelum menyimpan apa pun
+        // Cek aturan dlu
         foreach ($pembelian->detail as $d) {
             $in = $request->input("item.{$d->id}");
 
@@ -227,7 +224,7 @@ class PembelianController extends Controller
 
         try {
             DB::transaction(function () use ($request, $pembelian, $stok) {
-                // Ambil ulang dengan kunci, supaya pesanan yang sama tidak bisa diverifikasi dua kali
+                // Ambil ulang dgn kunci, spy pesanan yg sm tdk bs diverifikasi 2x
                 $p = Pembelian::lockForUpdate()->with('detail')->findOrFail($pembelian->id);
 
                 if ($p->status !== 'menunggu_pengiriman') {
@@ -246,7 +243,7 @@ class PembelianController extends Controller
                     $ket      = $in['keterangan'] ?? null;
 
                     if ($isCustom) {
-                        // Lensa custom: bukan batch FIFO, tidak masuk stok
+                        // Lensa custom bukan batch FIFO, tidak masuk stok
                         $d->update([
                             'jumlah_diterima'  => $diterima,
                             'jumlah_cacat'     => $cacat,
@@ -255,13 +252,13 @@ class PembelianController extends Controller
                             'tanggal_masuk'    => null,
                         ]);
 
-                        // HPP baris nota = harga beli x jumlah yang bagus. Kalau cacat, HPP tetap 0 sampai ada pengganti.
+                        // HPP dr nota = harga beli x jumlah yg baik, klo cacat, HPP ttp 0 smpe ada pengganti
                         if ($bagus > 0) {
                             DetailPenjualan::whereKey($d->detail_penjualan_id)
                                 ->update(['hpp' => (float) $d->harga_beli * $bagus]);
                         }
 
-                        // Ukuran ikut ke keterangan supaya tercetak di surat jalan retur
+                        // Ukuran ikt ke keterangan spy muncul di surat jalan retur
                         if ($cacat > 0) {
                             $ket = Str::limit(
                                 trim(($ket ?: 'Cacat') . ' [Ukuran: ' . ($d->keterangan_ukuran ?: '-') . ']'),
@@ -280,7 +277,7 @@ class PembelianController extends Controller
                         if ($bagus > 0) {
                             $stok->barangMasuk($d->barang_id, $bagus, 'pembelian', $p->id);
 
-                            // Nota yang tadinya terjual saat stok kurang dipenuhi lebih dulu dari barang yang baru masuk
+                            // Nota yg tadinya terjual saat stok krg dipenuhin dulu dr barang yg bru masuk
                             $this->penuhiKekurangan($stok, (int) $d->barang_id);
                         }
                     }
@@ -298,7 +295,7 @@ class PembelianController extends Controller
                     }
                 }
 
-                // Unit cacat otomatis diajukan retur ke supplier (jenis retur dipilih Owner saat validasi)
+                // Unit cacat otomatis diajukan retur ke supplier
                 if ($returItems) {
                     $retur = ReturSupplier::create([
                         'pembelian_id' => $p->id,
@@ -335,13 +332,7 @@ class PembelianController extends Controller
             ->with('success', "Penerimaan {$pembelian->nomor_po} berhasil diverifikasi dan stok sudah diperbarui.");
     }
 
-    /**
-     * Memenuhi baris nota yang tadinya terjual saat stok sistem kurang (jumlah_kurang > 0).
-     * Dipanggil sesudah barang masuk. Urutan: nota terlama dulu. Tiap baris mengambil stok lewat FIFO
-     * (stok berkurang + mutasi "terjual"), HPP hasil FIFO ditambahkan ke HPP baris nota,
-     * dan jumlah_kurang dikurangi. Nota yang berstatus batal dilewati.
-     * Dipanggil dari dalam transaksi terima(), jadi ikut batal kalau transaksi gagal.
-     */
+    // Buat memenuhi penjualan yg sdh tercatat tp barang blm ada di stok
     private function penuhiKekurangan(StokService $stok, int $barangId): void
     {
         $antrean = DetailPenjualan::where('barang_id', $barangId)
@@ -359,6 +350,7 @@ class PembelianController extends Controller
 
             $ambil = min((int) $baris->jumlah_kurang, $tersedia);
 
+            // Keluarin stok dgn fifo
             $hpp = $stok->keluarFifo(
                 $barangId,
                 $ambil,
@@ -368,6 +360,7 @@ class PembelianController extends Controller
                 'Memenuhi stok yang kurang saat nota dibuat'
             );
 
+            // Update baris nota
             $baris->forceFill([
                 'hpp'           => (float) $baris->hpp + $hpp,
                 'jumlah_kurang' => (int) $baris->jumlah_kurang - $ambil,

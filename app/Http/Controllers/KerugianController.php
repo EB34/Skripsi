@@ -8,7 +8,6 @@ use Illuminate\Support\Carbon;
 
 class KerugianController extends Controller
 {
-    /** Daftar kerugian operasional. Hanya Owner (dijaga middleware role:owner di routes). */
     public function index(Request $request)
     {
         $aturan = [
@@ -16,7 +15,7 @@ class KerugianController extends Controller
             'dari'   => ['nullable', 'date'],
             'sampai' => ['nullable', 'date'],
         ];
-        // Aturan "sampai tidak boleh sebelum dari" hanya dipasang kalau tanggal "dari" diisi
+        // Aturan "sampai ga blh sblm dr" cmn dipake klo tgl "dari" diisi
         if ($request->filled('dari')) {
             $aturan['sampai'][] = 'after_or_equal:dari';
         }
@@ -32,13 +31,14 @@ class KerugianController extends Controller
         $dari   = $data['dari'] ?? null;
         $sampai = $data['sampai'] ?? null;
 
-        // Ringkasan per jenis: hanya mengikuti periode (tidak mengikuti filter jenis)
+        // Ringkasan per jenis= cmn mengikuti periode,ga ngikutin filter jenis
         $baris = $this->terapkanPeriode(KerugianOperasional::query(), $dari, $sampai)
             ->selectRaw('jenis, SUM(nilai) as total, SUM(jumlah) as unit')
             ->groupBy('jenis')
             ->get()
             ->keyBy('jenis');
 
+            // Buat card di view, ga ngikutin filter jenis
         $ringkas = [];
         foreach (KerugianOperasional::JENIS as $kode => $label) {
             $ringkas[$kode] = [
@@ -49,7 +49,7 @@ class KerugianController extends Controller
         }
         $totalPeriode = array_sum(array_column($ringkas, 'nilai'));
 
-        // Daftar: mengikuti periode DAN jenis
+        // Daftar= mengikuti periode + jenis
         $daftar = $this->terapkanPeriode(KerugianOperasional::with(['barang', 'user']), $dari, $sampai);
         if ($jenis) {
             $daftar->where('jenis', $jenis);
@@ -73,7 +73,7 @@ class KerugianController extends Controller
         ]);
     }
 
-    /** Batasi query ke rentang tanggal (awal hari "dari" sampai akhir hari "sampai"). */
+    // Batasin tanggal awal dan akhir di query
     private function terapkanPeriode($query, ?string $dari, ?string $sampai)
     {
         if ($dari) {

@@ -11,12 +11,13 @@ use Illuminate\Validation\Rule;
 
 class BarangController extends Controller
 {
-    // Jenis barang yang punya ukuran SPH/CYL
+    // Barang yg pny ukuran
     private const JENIS_BERUKURAN = ['lensa', 'softlens'];
 
-    // Ukuran harus kelipatan 0,25 (misalnya -2.25, bukan -2.20)
+    // Ukuran kelipatan 0.25
     private function kelipatanSeperempat(): \Closure
     {
+        // atribut = nama field kek sph, nilai = isi yg diketik user, gagal = callback bt nambah error
         return function (string $atribut, $nilai, \Closure $gagal) {
             if ($nilai === null || $nilai === '') {
                 return;
@@ -27,45 +28,43 @@ class BarangController extends Controller
         };
     }
 
-    // Satu aturan untuk tambah dan ubah.
-    // Kode model tidak dicek keunikannya: kode yang sama boleh dipakai berulang (misalnya beberapa frame dengan kode sama).
+    // Satu aturan validasti buat create + edit
     private function aturan(): array
     {
         return [
             'kode_model' => ['required', 'string', 'max:255'],
             'jenis'      => ['required', Rule::in(['frame', 'lensa', 'softlens'])],
             'merk'       => ['required', 'string', 'max:255'],
-            // Kategori opsional, tapi kalau diisi harus kategori dengan jenis yang sama dengan jenis barang
+            // Kategori opsional, tp klo diisi hrs kategori dr jenis yg sama dgn jenis barang
             'kategori_id' => ['nullable', Rule::exists('kategori_barang', 'id')->where('jenis', request('jenis'))],
             'harga_jual' => ['required', 'numeric', 'min:0'],
             'tanpa_stok' => ['boolean'],
-            // SPH wajib untuk lensa dan softlens, kecuali lensa custom (ukurannya diisi saat transaksi)
+            // SPH wajib bt lensa + softlens, kec lensa custom (ukuran diisi wkt transaksi)
             'sph'        => [
                 'nullable',
                 Rule::requiredIf(fn () => in_array(request('jenis'), self::JENIS_BERUKURAN, true) && ! request()->boolean('tanpa_stok')),
                 'numeric', 'between:-20,20', $this->kelipatanSeperempat(),
             ],
             'cyl'        => ['nullable', 'numeric', 'between:-10,10', $this->kelipatanSeperempat()],
-            // Gambar produk (opsional). hapus_gambar hanya dipakai saat ubah.
+            // Gambar produk opsional, hapus_gambar cmn dipake wkt ubah
             'gambar'       => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
             'hapus_gambar' => ['nullable', 'boolean'],
         ];
     }
 
-    // Spasi ganda dijadikan satu supaya "FR  001" dan "FR 001" tidak lolos sebagai dua kode berbeda.
-    // Ukuran berlaku untuk lensa dan softlens: frame dikosongkan, CYL yang kosong dianggap 0.
-    // "Tanpa stok" (lensa custom) hanya berlaku untuk jenis lensa dan membuat SPH/CYL dikosongkan.
     private function siapkan(Request $request): void
     {
+        // Double space + tab dijadiin 1 spy "FR  001" dan "FR 001" ga jd 2 kode berbeda
         $request->merge([
             'kode_model' => preg_replace('/\s+/', ' ', trim((string) $request->input('kode_model'))),
             'merk'       => preg_replace('/\s+/', ' ', trim((string) $request->input('merk'))),
         ]);
 
         $jenis  = $request->input('jenis');
+        // Tanpa stok cmn berlaku bt lensa, jd SPH/CYL bs dikosongin
         $custom = $jenis === 'lensa' && $request->boolean('tanpa_stok');
 
-        // Checkbox yang tidak dicentang tidak dikirim browser, jadi nilainya dipastikan true/false di sini
+        // Checkbox yg ga dicentang ga dikirim browser, jd klo ga ada berarti false
         $request->merge(['tanpa_stok' => $custom]);
 
         if ($custom || ! in_array($jenis, self::JENIS_BERUKURAN, true)) {
@@ -93,23 +92,20 @@ class BarangController extends Controller
         return ['sph' => 'SPH', 'cyl' => 'CYL', 'kategori_id' => 'Kategori', 'gambar' => 'Gambar'];
     }
 
-    /**
-     * Menyimpan file gambar dan menyiapkan kolom `gambar`.
-     * - File baru diunggah: disimpan, file lama (kalau ada) dihapus.
-     * - Centang "hapus gambar" saat ubah: file lama dihapus, kolom dikosongkan.
-     * - Tidak ada keduanya: kolom `gambar` tidak diubah.
-     * Objek file dan flag hapus_gambar dikeluarkan dari data supaya tidak ikut masuk ke create/update.
-     */
     private function prosesGambar(Request $request, array $data, ?Barang $barang = null): array
     {
+        // Buang field yg ga perlu masuk ke database
         unset($data['gambar'], $data['hapus_gambar']);
 
+        // Cek user upload gambar ga, klo upload disimpan distorage
         if ($request->hasFile('gambar')) {
             $data['gambar'] = $request->file('gambar')->store('barang', 'public');
 
+            // Kl udh ada gambar lama, hapus file lama dr storage
             if ($barang?->gambar) {
                 Storage::disk('public')->delete($barang->gambar);
             }
+            // Klo user centang hapus gambar, hps file lama dr storage + set gambar jd null
         } elseif ($barang && $barang->gambar && $request->boolean('hapus_gambar')) {
             Storage::disk('public')->delete($barang->gambar);
             $data['gambar'] = null;
@@ -122,23 +118,23 @@ class BarangController extends Controller
     {
         $barang = Barang::query()
             ->with('kategori')
+            // Klo user ketik di search, cari di kode model,merk,nama kategori,ukuran. Klo kosong tampilin smw
             ->when($request->q, function ($query, $cari) {
                 $query->where(function ($w) use ($cari) {
                     $w->where('kode_model', 'like', "%{$cari}%")
                         ->orWhere('merk', 'like', "%{$cari}%")
-                        // Mengetik nama kategori (misalnya "plastik" atau "photochromic") ikut mencari
                         ->orWhereHas('kategori', fn ($k) => $k->where('nama', 'like', "%{$cari}%"));
 
-                    // Mengetik angka (misalnya -2.25 atau -2,25) mencari lensa/softlens dengan SPH itu
+                        // Buat cari ukuran
                     $angka = str_replace(',', '.', trim($cari));
                     if (is_numeric($angka)) {
                         $w->orWhere('sph', (float) $angka);
+                        $w->orWhere('cyl', (float) $angka);
                     }
                 });
             })
             ->when($request->jenis, fn ($query, $jenis) => $query->where('jenis', $jenis))
             ->when($request->kategori, fn ($query, $id) => $query->where('kategori_id', $id))
-            // Diurutkan merk A-Z, lalu kode model A-Z untuk merk yang sama
             ->orderBy('merk')
             ->orderBy('kode_model')
             ->paginate(15)
@@ -172,6 +168,7 @@ class BarangController extends Controller
 
     public function destroy(Barang $barang)
     {
+        // Simpan nama file gambar, spy bs didelete dr storage stlh barang dihapus
         $gambar = $barang->gambar;
 
         try {
@@ -180,7 +177,7 @@ class BarangController extends Controller
             return back()->with('error', 'Barang tidak bisa dihapus karena sudah dipakai di transaksi atau riwayat stok.');
         }
 
-        // File hanya dihapus setelah barang benar-benar terhapus dari database
+        // gambar dhiapus stlh barang dihapus dari database
         if ($gambar) {
             Storage::disk('public')->delete($gambar);
         }

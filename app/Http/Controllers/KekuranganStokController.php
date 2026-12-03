@@ -7,7 +7,7 @@ use Illuminate\Support\Facades\Auth;
 
 class KekuranganStokController extends Controller
 {
-    /** Menandai barang yang stoknya kurang saat dijual sebagai "sudah dipesan ke supplier" (hilang dari dashboard). */
+    // Tandain barang yg stoknya krg wkt dijual sbg sudah dipesan ke supplier spy hilang dari dashboard
     public function tandai(DetailPenjualan $detail)
     {
         if ((int) $detail->jumlah_kurang <= 0) {
@@ -18,7 +18,6 @@ class KekuranganStokController extends Controller
             return back()->with('error', 'Barang ini sudah ditandai dipesan sebelumnya.');
         }
 
-        // forceFill: tidak bergantung pada $fillable di model DetailPenjualan
         $detail->forceFill([
             'sudah_dipesan_pada' => now(),
             'sudah_dipesan_oleh' => Auth::id(),

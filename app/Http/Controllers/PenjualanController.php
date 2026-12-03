@@ -18,6 +18,7 @@ class PenjualanController extends Controller
 {
     public function index()
     {
+        // Catat user yg melakukan transaksi, dan ambil customer
         $penjualan = Penjualan::with(['customer', 'kasir'])
             ->withSum('pembayaran', 'jumlah')
             ->latest('tanggal')
@@ -35,7 +36,7 @@ class PenjualanController extends Controller
         ]);
     }
 
-    /** True kalau nilai berkelipatan 0,25 (toleransi pembulatan desimal). */
+    // Validasi lensa custom. True klo nilai kelipatan 0,25
     private function kelipatan025($nilai): bool
     {
         $x = (float) $nilai * 4;
@@ -71,7 +72,7 @@ class PenjualanController extends Controller
             ->get()
             ->keyBy('id');
 
-        // Barang biasa digabung per barang. Lensa custom tidak digabung: tiap baris = 1 biji dengan harga/ukuran sendiri.
+        // Barang biasa digabung per barang. Lensa custom tidak digabung
         $jumlahBiasa = [];
         $barisCustom = [];
 
@@ -98,7 +99,7 @@ class PenjualanController extends Controller
                     }
                 }
 
-                // AXIS hanya berarti kalau ada silinder: wajib diisi saat CYL terisi, dikosongkan saat CYL kosong/0
+                // AXIS cmn diisi klo ada silinder: wajib diisi klo CYL terisi, kosong klo CYL kosong
                 $adaCyl = $cyl !== null && $cyl !== '' && (float) $cyl != 0.0;
                 if ($adaCyl && ($axis === null || $axis === '')) {
                     return back()->withInput()->with('error', "AXIS untuk {$nama} wajib diisi karena CYL terisi.");
@@ -124,7 +125,7 @@ class PenjualanController extends Controller
             }
         }
 
-        // Baris barang biasa: harga SELALU diambil dari database, bukan dari kiriman browser
+        // Barang biasa: harga diambil dr database
         $baris = [];
         foreach ($jumlahBiasa as $id => $qty) {
             $baris[] = [
@@ -168,7 +169,7 @@ class PenjualanController extends Controller
 
         $bayarDp = ! empty($data['bayar_dp']);
 
-        // DP: hanya untuk nota berisi frame + lensa. Nominal tetap = harga semua lensa di nota (diskon tidak mengubahnya).
+        // DP: cmn bt nota berisi frame + lensa .Nominal dp = harga semua lensa di nota (diskon ga ngerubah).
         if ($bayarDp) {
             if (! $adaFrame || ! $adaLensa) {
                 return back()->withInput()->with('error', 'DP hanya untuk transaksi yang berisi frame dan lensa.');
@@ -180,7 +181,7 @@ class PenjualanController extends Controller
 
         $dibayarSekarang = $bayarDp ? (float) $subtotalLensa : (float) $total;
 
-        // Uang diterima hanya relevan untuk tunai; metode lain (QRIS, transfer, kartu) dibayar pas
+        // Uang diterima cmn buat cash; metode lain (QRIS, transfer, kartu) dibayar pas
         $uang = null;
         if ($data['metode_pembayaran'] === 'tunai') {
             $uang = (float) ($data['uang_diterima'] ?? 0);
@@ -191,11 +192,11 @@ class PenjualanController extends Controller
             }
         }
 
-        // Nota berisi lensa atau DP tetap "berjalan" sampai pesanannya selesai/batal
-        // (atau ditutup manual di halaman nota). Selain itu langsung selesai.
+        // Nota berisi lensa ato DP ttp "berjalan" sampai pesanannya selesai/batal
+        // (ato ditutup manual di page nota). Selain itu langsung lesai.
         $status = ($adaLensa || $bayarDp) ? 'berjalan' : 'selesai';
 
-        // Diisi di dalam transaksi: barang yang terjual padahal stok sistem kurang (untuk pesan setelah simpan)
+        // Diisi di dlm transaksi: barang yg terjual pdhl stok sistem kurang (buat pesan stlh disimpan)
         $kekurangan = [];
 
         try {
@@ -206,7 +207,7 @@ class PenjualanController extends Controller
                 ? Carbon::parse($data['tanggal_transaksi'])
                 : now();
 
-                // Nomor nota: INV-ddmmyyyy-urutan, berdasarkan tanggal transaksi
+                // Nomor nota: INV-ddmmyyyy-urutan, berdasarkan tgl transaksi
                 $awalan   = 'INV-' . $waktu->format('dmY') . '-';
                 $terakhir = Penjualan::where('nomor_nota', 'like', $awalan . '%')
                     ->lockForUpdate()
@@ -233,17 +234,17 @@ class PenjualanController extends Controller
                     $idBarang = $r['barang']->id;
 
                     if ($r['custom']) {
-                        // Lensa custom: tidak ada stok yang dipotong. HPP diisi 0 dulu, nanti dari PO.
+                        // Lensa custom: ga ada stok yg dipotong. HPP diisi 0 dl, nanti dr PO.
                         $hpp    = 0.0;
                         $kurang = 0;
                     } else {
-                        // Stok sistem dibaca dengan baris barang terkunci, supaya aman dari transaksi lain yang bersamaan.
+                        // Stok sistem dibaca dgn baris barang terkunci, spy aman dr transaksi lain yg bersamaan
                         $stokAda = (int) Barang::whereKey($idBarang)->lockForUpdate()->value('stok_tersedia');
                         $ambil   = min($r['jumlah'], max($stokAda, 0));
                         $kurang  = $r['jumlah'] - $ambil;
 
-                        // Bagian yang ada stoknya: FIFO mengurangi stok, batch, mencatat mutasi, dan mengembalikan HPP.
-                        // Bagian yang kurang: HPP 0 dulu, diisi saat PO barang itu diverifikasi.
+                        // Bagian yg ada stoknya: FIFO kurangi stok, batch, mencatat mutasi, dan kembalikan HPP
+                        // Bagian yg krg: HPP 0 dl, diisi wkt PO barang itu diverifikasi
                         $hpp = $ambil > 0
                             ? $stok->keluarFifo($idBarang, $ambil, 'terjual', 'penjualan', $p->id, null, null, $waktu)
                             : 0.0;
@@ -253,12 +254,12 @@ class PenjualanController extends Controller
                         }
                     }
 
-                    // make() + forceFill: kolom jumlah_kurang tidak bergantung pada $fillable di model DetailPenjualan
+                    // make() + forceFill: kolom jumlah_kurang tdk bergantung pd $fillable di model DetailPenjualan
                     $detail = $p->detail()->make([
                         'barang_id'  => $idBarang,
                         'jumlah'     => $r['jumlah'],
                         'harga_jual' => $r['harga'],
-                        'hpp'        => $hpp,   // total modal untuk baris ini (bukan per unit)
+                        'hpp'        => $hpp,   // total modal buat baris ini (bkn per unit)
                         'keterangan' => $r['keterangan'],
                         'lensa_sph'  => $r['sph'],
                         'lensa_cyl'  => $r['cyl'],
@@ -269,6 +270,7 @@ class PenjualanController extends Controller
                     $detail->save();
                 }
 
+                // catat pembayaran
                 $p->pembayaran()->create([
                     'jenis'         => $bayarDp ? 'dp' : 'penuh',
                     'metode'        => $data['metode_pembayaran'],
@@ -281,7 +283,7 @@ class PenjualanController extends Controller
                 return $p;
             });
         } catch (RuntimeException $e) {
-            // Misalnya data batch tidak konsisten: semua perubahan otomatis dibatalkan
+            // Misal data batch ga konsisten: semua perubahan otomatis dibatalkan
             return back()->withInput()->with('error', $e->getMessage());
         }
 
@@ -308,7 +310,7 @@ class PenjualanController extends Controller
         return view('penjualan.show', compact('penjualan'));
     }
 
-    /** Menutup nota berstatus "berjalan" yang sudah lunas dan memang tidak memerlukan pesanan. */
+    // Tutup nota berstatus "berjalan" yg sdh lunas dan memang tdk memerlukan pesanan
     public function tutup(Penjualan $penjualan)
     {
         $penjualan->loadMissing('pesanan');

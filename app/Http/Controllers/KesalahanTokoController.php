@@ -14,14 +14,13 @@ use RuntimeException;
 
 class KesalahanTokoController extends Controller
 {
-    /** Tab Penggantian Kesalahan Toko. Owner dan Petugas (nilai kerugian hanya tampil untuk Owner di view). */
     public function index()
     {
         $daftar = PenggantianKesalahanToko::with([
             'pesanan.customer', 'pesanan.penjualan', 'lensaWriteoff', 'lensaPengganti', 'pencatat',
         ])->latest('id')->paginate(10);
 
-        // Pesanan yang lensanya dari toko dan sudah masuk tahap pengerjaan
+        // Pesanan yg lensanya dr toko dan sdh msk tahap pengerjaan
         $pesananOpsi = PesananKacamata::with([
             'customer',
             'items.lensaOd.barang',

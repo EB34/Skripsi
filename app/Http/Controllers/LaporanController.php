@@ -12,7 +12,6 @@ use Illuminate\Support\Facades\Auth;
 
 class LaporanController extends Controller
 {
-    /** Laporan Laba Rugi per periode. Hanya Owner (dijaga middleware role:owner di routes). */
     public function labaRugi(Request $request)
     {
         [$dari, $sampai] = $this->periode($request);
@@ -23,7 +22,7 @@ class LaporanController extends Controller
         ] + $this->hitung($dari, $sampai));
     }
 
-    /** Unduh Laporan Laba Rugi sebagai PDF, untuk periode yang sama dengan yang tampil di layar. */
+    // Download Laporan Laba Rugi sbg pdf
     public function exportPdf(Request $request)
     {
         [$dari, $sampai] = $this->periode($request);
@@ -42,14 +41,13 @@ class LaporanController extends Controller
             ->download($namaFile);
     }
 
-    /** Membaca dan memvalidasi periode dari request. Default: 1 bulan berjalan. */
+    // Baca dan Validasi periode dr request
     private function periode(Request $request): array
     {
         $aturan = [
             'dari'   => ['nullable', 'date'],
             'sampai' => ['nullable', 'date'],
         ];
-        // Aturan "sampai tidak boleh sebelum dari" hanya dipasang kalau tanggal "dari" diisi
         if ($request->filled('dari')) {
             $aturan['sampai'][] = 'after_or_equal:dari';
         }
@@ -69,10 +67,10 @@ class LaporanController extends Controller
         return [$dari, $sampai];
     }
 
-    /** Semua perhitungan laba rugi untuk satu periode. Dipakai oleh halaman web dan PDF. */
+    // Semua perhitungan laba rugi buat satu periode, Dipake di web + PDF
     private function hitung(Carbon $dari, Carbon $sampai): array
     {
-        // Baris kosong untuk rincian per hari
+        // Template bt data harian
         $kosong = ['nota' => 0, 'pendapatan' => 0.0, 'refund' => 0.0, 'hpp' => 0.0, 'kerugian' => 0.0];
         $harian = [];
         $tambah = function (string $tgl, string $kolom, float $nilai) use (&$harian, $kosong) {
@@ -80,7 +78,7 @@ class LaporanController extends Controller
             $harian[$tgl][$kolom] += $nilai;
         };
 
-        // ---------- 1. Penjualan (berdasarkan tanggal nota) ----------
+        // ----------  Penjualan (berdasar tgl nota) ----------
         $notaList = Penjualan::with('detail.barang:id,tanpa_stok')
             ->withSum('pembayaran', 'jumlah')
             ->whereDate('tanggal', '>=', $dari->toDateString())
@@ -99,7 +97,7 @@ class LaporanController extends Controller
             $tgl     = $p->tanggal->toDateString();
             $dibayar = (float) ($p->pembayaran_sum_jumlah ?? 0);
 
-            // Nota berjalan belum diakui sebagai pendapatan, hanya dicatat sebagai informasi
+            // Nota berjalan blm diakui sbg pendapatan, cmn dicatat sebagai informasi
             if ($p->status === 'berjalan') {
                 $berjalan['jumlah']++;
                 $berjalan['total']   += (float) $p->total;
@@ -107,17 +105,17 @@ class LaporanController extends Controller
                 continue;
             }
 
-            // Nota selesai = total nota. Nota batal = hanya DP yang sudah masuk (DP hangus).
+            // Nota selesai = total nota. Nota batal = cmn DP yang sudah masuk (DP hangus)
             $pendapatan = $p->status === 'batal' ? $dibayar : (float) $p->total;
 
-            // hpp di detail_penjualan = total modal baris itu. Frame yang dikembalikan ke stok
-            // (jumlah_kembali) tidak dihitung sebagai modal terpakai.
             $hpp = 0.0;
+            // Hitung HPP dr smw detail barang di nota, Barang tanpa stok ga dihitung HPP
             foreach ($p->detail as $d) {
                 if ($d->jumlah > 0) {
                     $terpakai = max($d->jumlah - $d->jumlah_kembali, 0);
                     $hpp += (float) $d->hpp * $terpakai / $d->jumlah;
                 }
+                // Htung lensa custom (tanpa stok) yg dipakai di nota
                 if ($d->barang && $d->barang->tanpa_stok) {
                     $lensaCustom++;
                 }
@@ -137,7 +135,7 @@ class LaporanController extends Controller
             $tambah($tgl, 'nota', 1);
         }
 
-        // ---------- 2. Refund retur customer (berdasarkan tanggal diproses Owner) ----------
+        // ---------- Refund retur customer (berdasar tanggal diproses Owner) ----------
         $refundList = ReturCustomer::where('status', ReturCustomer::STATUS_SELESAI)
             ->where('tindak_lanjut', 'refund')
             ->whereBetween('diproses_pada', [$dari, $sampai])
@@ -149,7 +147,7 @@ class LaporanController extends Controller
             $tambah($rt->diproses_pada->toDateString(), 'refund', (float) $rt->jumlah_refund);
         }
 
-        // ---------- 3. Kerugian operasional ----------
+        // ----------  Kerugian operasional ----------
         $kerugianList = KerugianOperasional::whereBetween('tanggal', [$dari, $sampai])->get();
 
         $kerugianJenis = [];
@@ -162,7 +160,7 @@ class LaporanController extends Controller
 
         ksort($harian);
 
-        // ---------- 4. Ringkasan ----------
+        // ----------  Ringkasan ----------
         $pendapatanBersih = $penjualanSelesai + $dpHangus - $refundTotal;
         $labaKotor        = $pendapatanBersih - $hppTotal;
         $labaBersih       = $labaKotor - $kerugianTotal;
